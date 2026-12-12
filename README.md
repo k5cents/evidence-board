@@ -41,9 +41,16 @@ sudo systemctl enable --now evidence-board-firewall
 ## Use it
 
 - **Cards:** add one from the toolbar, or double-click the cork for a note. Drag to move, click the text to edit.
-- **String:** drag a pin to another card, or tap one pin and then the other card. Click a string to label it, mark it a hunch, or cut it.
+- **String:** drag a pin to another card, or tap one pin and then the other card. Drag it to empty cork to make a new card that's already tied. Click a string to label it, mark it a hunch, or cut it.
 - **Colors:** pins and string take the color of whoever placed them. Right-click one to change it, or long-press a card on a phone. Colors are red, blue, green, yellow, purple and white. Names without one get yellow.
-- **Export:** the Export button downloads JSON. Cards carry their author and edit times (moving a card isn't an edit), strings carry the titles they join, and `loose` marks cards with no string.
+- **Stamps:** the same menu stamps a card confirmed, ruled out or dead. Cards that are ruled out, and dead theories, fade but stay up.
+- **New:** "3 new" in the corner steps through cards other people added or changed since you last looked. Each device keeps its own count, and moving a card doesn't count.
+- **Search:** press `/`. Enter goes to the next match and Shift+Enter to the one before. It covers titles, text, names, stamps and string labels.
+- **Follow:** this button on a card dims everything the card isn't tied to. "One step further" adds whatever those cards are tied to.
+- **Look here:** Alt-click (Option on a Mac), or long-press the cork on a phone, to show everyone a spot. If it's off their screen they get an arrow to click.
+- **Who's writing:** a card someone is writing on is outlined in their color. If two people change the same text at once, the last one to type wins.
+- **Undo:** Ctrl+Z or Cmd+Z takes back your own changes, and Shift redoes them. It leaves anything someone else has changed since. Reloading the page clears the history.
+- **Export:** the Export button downloads JSON. Cards carry their author and edit times (moving a card isn't an edit), strings carry the titles they join, `loose` marks cards with no string, and `stamp` is the card's stamp.
 
 ## Look after it
 

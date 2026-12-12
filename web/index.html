@@ -15,14 +15,30 @@
     <div id="labels"></div>
     <div id="pins"></div>
   </div>
+  <div id="pings" aria-hidden="true"></div>
   <p id="empty" hidden>Nothing pinned yet. Add a card below, or double-click the cork.</p>
 </main>
 
 <header id="plate">
   <h1 id="name"></h1>
   <p><span id="here"></span> <button id="me" type="button" title="Change your name"></button></p>
+  <p id="news" hidden><button type="button" id="next-new" title="Go to the next card that changed since you last looked"></button>
+    <button type="button" id="all-seen">Mark all seen</button></p>
 </header>
-<p id="offline" role="status" hidden>Connection lost. Keep working; changes will send when it's back.</p>
+<div id="corner">
+  <p id="offline" role="status" hidden>Connection lost. Keep working; changes will send when it's back.</p>
+  <div id="finder" role="search" hidden>
+    <input id="find" aria-label="Search the board" placeholder="Search, then Enter" autocomplete="off" spellcheck="false">
+    <span id="count" role="status"></span>
+    <button type="button" id="close-finder">Close</button>
+  </div>
+  <div id="trail" hidden>
+    <span>Following <b id="trail-name"></b></span>
+    <label><input type="checkbox" id="further"> One step further</label>
+    <button type="button" id="stop">Stop</button>
+  </div>
+</div>
+<div id="arrows"></div>
 
 <nav id="add" aria-label="Add a card">
   <button type="button" data-type="note">Note</button>
@@ -35,7 +51,9 @@
   <button type="button" id="out" aria-label="Zoom out">&minus;</button>
   <button type="button" id="in" aria-label="Zoom in">+</button>
   <button type="button" id="fit">Show all</button>
+  <button type="button" id="search" title="Search (/)">Search</button>
   <a id="export" download>Export</a>
+  <button type="button" id="help" aria-label="How to use the board">?</button>
 </nav>
 
 <form id="knot" hidden>
@@ -46,7 +64,18 @@
   <div><button type="submit">Done</button><button type="button" id="cut">Cut string</button></div>
 </form>
 
-<div id="colors" class="swatches" role="group" hidden></div>
+<div id="colors" hidden>
+  <div id="pin-colors" class="swatches" role="group"></div>
+  <div id="stamps" role="group" aria-label="Stamp"></div>
+</div>
+
+<div id="maker" role="group" aria-label="What's on the end of this string?" hidden>
+  <button type="button" data-type="note">Note</button>
+  <button type="button" data-type="person">Person</button>
+  <button type="button" data-type="place">Place</button>
+  <button type="button" data-type="clue">Clue</button>
+  <button type="button" data-type="theory">Theory</button>
+</div>
 
 <div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
 
@@ -57,6 +86,23 @@
     <div id="people"></div>
     <label for="other">Or type a name</label>
     <div class="row"><input id="other" maxlength="30" autocomplete="off"><button type="submit">Go</button></div>
+  </form>
+</dialog>
+
+<dialog id="how">
+  <form method="dialog">
+    <h2>Working the board</h2>
+    <dl>
+      <dt>Double-click the cork</dt><dd>New note</dd>
+      <dt>Drag a pin to a card</dt><dd>Tie them together</dd>
+      <dt>Drag a pin to the cork</dt><dd>New card, already tied</dd>
+      <dt>Right-click a card</dt><dd>Change its color or stamp it</dd>
+      <dt>Follow, on a card</dt><dd>Dim everything it isn't tied to</dd>
+      <dt>Alt-click anywhere</dt><dd>Show everyone where to look (Option on a Mac)</dd>
+      <dt><kbd>/</kbd></dt><dd>Search; Enter for the next match</dd>
+      <dt><kbd>Ctrl Z</kbd></dt><dd>Undo your last change (<kbd>Cmd Z</kbd> on a Mac); add Shift to redo</dd>
+    </dl>
+    <button type="submit">Got it</button>
   </form>
 </dialog>
 <script src="/static/board.js"></script>

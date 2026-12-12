@@ -70,6 +70,49 @@ class BoardTest(AioHTTPTestCase):
         await self.until(ann, "put")
         self.assertEqual(len((await self.export())["strings"]), 1)
 
+    async def test_cut_string_comes_back_as_it_was(self):
+        live = board.Board(self.url[3:])
+        tie = new(S, "string", **{"from": A, "to": B, "label": "owes money"})
+        for m in (new(A), new(B), tie):
+            live.apply(m, "Ann")
+        cut = {"op": "del", "kind": "string", "id": S}
+        back = {"op": "restore", "kind": "string", "id": S}
+        live.apply(cut, "Bob")
+        self.assertEqual(live.apply({**back, "kind": "card"}, "Bob"), [])
+        live.apply(back, "Bob")
+        kept = live.state["strings"][S]
+        self.assertEqual((kept["label"], kept["author"]), ("owes money", "Ann"))
+        # Not if the two have been tied again since.
+        live.apply(cut, "Bob")
+        live.apply(new("tttttttt", "string", **{"from": B, "to": A}), "Bob")
+        self.assertEqual(live.apply(back, "Bob"), [])
+        self.assertEqual(list(live.state["strings"]), ["tttttttt"])
+
+    async def test_stamps(self):
+        live = board.Board(self.url[3:])
+        live.apply(new(A), "Ann")
+        del live.state["cards"][A]["stamp"]  # a board from before stamps
+        self.assertEqual(live.export()["cards"][0]["stamp"], "")
+        live.apply({"op": "put", "kind": "card", "id": A, "patch": {"stamp": "ruled out"}}, "Bob")
+        self.assertEqual(live.export()["cards"][0]["stamp"], "ruled out")
+        with self.assertRaises(ValueError):
+            live.apply({"op": "put", "kind": "card", "id": A, "patch": {"stamp": "nope"}}, "Ann")
+
+    async def test_pings_and_writing_are_passed_on_but_not_saved(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        await ann.send_json({"op": "ping", "x": 5.4, "y": -20})
+        self.assertEqual(await self.until(bob, "ping"), {"ev": "ping", "name": "Ann", "x": 5, "y": -20})
+        await ann.send_json({"op": "ping", "x": "5", "y": 0})
+        await self.until(ann, "error")
+        await ann.send_json({"op": "writing", "id": A})
+        while not (got := await self.until(bob, "writing"))["cards"]:
+            pass  # joining sends an empty list first
+        self.assertEqual(got["cards"], {A: ["Ann"]})
+        await ann.close()
+        self.assertEqual((await self.until(bob, "writing"))["cards"], {})
+        self.assertIsNone(self.app[board.BOARDS][self.url[3:]].saver)
+
     async def test_bad_edits_are_refused(self):
         ann, _ = await self.join("Ann")
         for m in (new("../x"), new(A, type="bomb"), new(A, x="1"), new(A, x=float("nan")),

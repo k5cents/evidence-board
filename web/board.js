@@ -14,6 +14,7 @@ const els = new Map();     // card id -> its elements
 const knots = new Map();   // string id -> its elements
 const cam = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 const COLORS = ["red", "blue", "green", "yellow", "purple", "white"];
+const STAMPS = ["confirmed", "ruled out", "dead"];
 const nameKey = `board-name:${base}`;
 let playerColors = {};
 let me = localStorage.getItem(nameKey) || "";
@@ -22,6 +23,7 @@ let picked = null, tying = null, openKnot = null, seen = false;
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
 const colorFor = (name) => playerColors[name] || "yellow";
 const colorOf = (item) => item.color || colorFor(item.author);
+const storeOf = (kind) => (kind === "card" ? cards : strings);
 const make = (tag, cls, parent) => {
   const e = document.createElement(tag);
   e.className = cls;
@@ -47,6 +49,10 @@ function send(msg) {
   if (ws?.readyState === 1 && seen && !queue.length) ws.send(JSON.stringify(msg));
   else queue.push(msg);
 }
+// For what only matters right now: dropped, not queued, while offline.
+function signal(msg) {
+  if (ws?.readyState === 1 && seen) ws.send(JSON.stringify(msg));
+}
 function receive(msg) {
   if (msg.ev === "state") {
     const waiting = queue;
@@ -58,6 +64,8 @@ function receive(msg) {
     $("name").textContent = document.title = msg.name;
     playerColors = msg.colors || {};
     offerNames(msg.people || []);
+    findFresh();
+    writers = {};
     redrawAll();
     if (!seen) fit();
     seen = true;
@@ -66,35 +74,114 @@ function receive(msg) {
     if (me) ws.send(JSON.stringify({ op: "who", name: me }));
     waiting.forEach((m) => ws.send(JSON.stringify(m)));
     queue = [];
+    writingOn = "";
+    reportWriting();
   } else if (msg.ev === "put") {
-    const store = msg.kind === "card" ? cards : strings;
+    const store = storeOf(msg.kind);
     const item = msg.item;
     if (msg.kind === "card" && drag?.id === item.id && drag.moved) {
       item.x = cards.get(item.id).x;
       item.y = cards.get(item.id).y;
     }
+    if (msg.kind === "card") noteChange(item, store.get(item.id));
     store.set(item.id, item);
     msg.kind === "card" ? drawCard(item.id) : drawString(item.id);
   } else if (msg.ev === "del") {
     msg.kind === "card" ? dropCard(msg.id) : dropString(msg.id);
   } else if (msg.ev === "here") {
     $("here").textContent = msg.names.length > 1 ? `Here now: ${msg.names.join(", ")}.` : "";
+  } else if (msg.ev === "writing") {
+    const before = writers;
+    writers = msg.cards;
+    for (const id of new Set([...Object.keys(before), ...Object.keys(writers)])) cards.has(id) && drawCard(id);
+  } else if (msg.ev === "ping") {
+    showPing(msg.x, msg.y, msg.name);
   } else if (msg.ev === "error") {
     toast(`That didn't save: ${msg.text}.`);
   }
 }
 function applyLocal(m) {
-  const store = m.kind === "card" ? cards : strings;
-  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", author: me, ...m.patch });
+  const store = storeOf(m.kind);
+  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", author: me, ...m.patch });
   if (m.op === "put" && store.has(m.id)) Object.assign(store.get(m.id), m.patch);
   if (m.op === "del") store.delete(m.id);
 }
-function edit(op, kind, id, patch) {
+function edit(op, kind, id, patch, { before, run } = {}) {
   const msg = { op, kind, id, patch };
+  const step = inverse(msg, before);
   applyLocal(msg);
   if (op === "del") kind === "card" ? dropCard(id) : dropString(id);
-  else kind === "card" ? drawCard(id) : drawString(id);
+  else if (op !== "restore") kind === "card" ? drawCard(id) : drawString(id);
   send(msg);
+  return remember(step, run);
+}
+
+/* ---- undo: each entry is the list of steps that reverses one thing you did ---- */
+let done = [], undone = [], gathering = null;
+function inverse({ op, kind, id, patch }, before) {
+  if (op === "del") return { op: "restore", kind, id };
+  if (op !== "put") return { op: "del", kind, id, made: op === "new" };
+  const now = storeOf(kind).get(id);
+  before ||= Object.fromEntries(Object.keys(patch).map((k) => [k, now[k] ?? ""]));
+  return { op, kind, id, patch: before, mine: patch };
+}
+function remember(step, run) {
+  if (gathering) return gathering.push(step);
+  undone = [];
+  const last = done.at(-1);
+  if (run && last?.run === run) { // more typing in the same box
+    last[0].mine = step.mine;
+    return last;
+  }
+  const entry = Object.assign([step], { run });
+  done.push(entry);
+  if (done.length > 100) done.shift();
+  return entry;
+}
+function together(work) {
+  const steps = (gathering = []);
+  work();
+  gathering = null;
+  if (steps.length) done.push(steps);
+  undone = [];
+}
+function reverse(entry, from, to) {
+  const at = from.indexOf(entry);
+  if (at < 0) return;
+  from.splice(at, 1);
+  gathering = [];
+  const left = [...entry].reverse().filter((s) => !takeBack(s));
+  if (gathering.length) to.push(gathering);
+  gathering = null;
+  if (left.length) toast("Someone has changed that since, so it was left alone.");
+}
+/* Reverse one step, unless it would undo somebody else's work too. */
+function takeBack(s) {
+  const item = storeOf(s.kind).get(s.id);
+  if (s.op === "restore") {
+    if (item) return false;
+    edit("restore", s.kind, s.id);
+    return true;
+  }
+  if (!item) return false;
+  if (s.op === "del") {
+    const others = (x) => (x.updated_by || me) !== me;
+    const tied = s.kind === "card" ? stringsOf(s.id) : [];
+    if (s.made && (others(item) || tied.some(others))) return false;
+    edit("del", s.kind, s.id);
+    return true;
+  }
+  const keys = Object.keys(s.patch).filter((k) => (item[k] ?? "") === s.mine[k]);
+  if (!keys.length) return false;
+  edit("put", s.kind, s.id, Object.fromEntries(keys.map((k) => [k, s.patch[k]])));
+  reveal(s.kind === "card" ? s.id : item.from);
+  return true;
+}
+function undo() {
+  done.length ? reverse(done.at(-1), done, undone) : toast("Nothing to undo.");
+}
+function redo() {
+  undone.length ? reverse(undone.at(-1), undone, done) : toast("Nothing to redo.");
 }
 
 /* ---- drawing ---- */
@@ -103,6 +190,7 @@ function redrawAll() {
   [...knots.keys()].forEach((id) => strings.has(id) || dropString(id));
   cards.forEach((_, id) => drawCard(id));
   strings.forEach((_, id) => drawString(id));
+  showFresh();
 }
 function buildCard(id) {
   const card = make("article", "card", $("cards"));
@@ -119,11 +207,16 @@ function buildCard(id) {
   }
   const foot = make("div", "foot", card);
   e.by = make("span", "by", foot);
+  e.follow = make("button", "follow", foot);
+  e.follow.textContent = "Follow";
+  e.follow.title = "Show only what this card is tied to";
   e.del = make("button", "remove", foot);
   e.del.textContent = "Remove";
+  e.stamp = make("div", "stamp", card);
+  e.writer = make("div", "writer", card);
   e.pin = make("button", "pin", $("pins"));
   e.pin.dataset.id = id;
-  e.pin.title = "Drag to another card to tie string. Right-click for color.";
+  e.pin.title = "Drag to another card to tie string, or to empty cork for a new card. Right-click for color and stamps.";
   els.set(id, e);
   return e;
 }
@@ -131,21 +224,30 @@ function drawCard(id) {
   const c = cards.get(id);
   const e = els.get(id) || buildCard(id);
   const [kind, t, x] = HINTS[c.type];
-  const state = ["held", "picked", "target"].filter((k) => e.card.classList.contains(k));
+  const state = ["held", "picked", "target", "dim", "found"].filter((k) => e.card.classList.contains(k));
+  if (fresh.has(id)) state.push("fresh");
   e.card.className = ["card", c.type, ...state].join(" ");
+  e.card.dataset.stamp = e.stamp.textContent = c.stamp || "";
+  const names = (writers[id] || []).filter((n) => n !== me);
+  e.writer.textContent = names.length ? `${names.join(" and ")} ${names.length > 1 ? "are" : "is"} writing` : "";
+  if (names.length) e.card.dataset.color = colorFor(names[0]);
+  else delete e.card.dataset.color;
   e.kind.textContent = kind;
   e.title.dataset.hint = t;
   e.text.dataset.hint = x;
   e.title.setAttribute("aria-label", t);
   e.text.setAttribute("aria-label", x);
   for (const f of ["title", "text"]) {
-    if (!e[f].classList.contains("editing") && e[f].textContent !== c[f]) e[f].textContent = c[f];
+    if (!e[f].classList.contains("editing")) {
+      if (e[f].textContent !== c[f]) e[f].textContent = c[f];
+    } else if (c.updated_by !== me) takeIn(e[f], c[f]);
   }
   e.by.textContent = c.author || "";
   e.pin.dataset.color = colorOf(c);
   e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}`);
   moveCard(id);
   $("empty").hidden = cards.size > 0;
+  relight();
 }
 function moveCard(id) {
   const c = cards.get(id), e = els.get(id);
@@ -160,8 +262,9 @@ function pinOf(id) {
   const c = cards.get(id);
   return { x: c.x + (c.type === "theory" ? 110 : 100), y: c.y + 10 };
 }
+const stringsOf = (id) => [...strings.values()].filter((s) => s.from === id || s.to === id);
 function drawStringsOf(id) {
-  strings.forEach((s) => (s.from === id || s.to === id) && drawString(s.id));
+  stringsOf(id).forEach((s) => drawString(s.id));
 }
 function curve(a, b) {
   const sag = Math.min(70, Math.hypot(b.x - a.x, b.y - a.y) * 0.12);
@@ -187,11 +290,12 @@ function drawString(id) {
   const c = curve(pinOf(s.from), pinOf(s.to));
   e.paths.forEach((p) => p.setAttribute("d", c.d));
   e.g.dataset.color = colorOf(s);
-  e.g.setAttribute("class", s.hunch ? "hunch" : "");
+  e.g.classList.toggle("hunch", s.hunch);
   e.label.hidden = !s.label;
   e.label.textContent = s.label;
   e.label.style.left = `${c.x}px`;
   e.label.style.top = `${c.y}px`;
+  relight();
 }
 function dropCard(id) {
   const e = els.get(id);
@@ -199,10 +303,13 @@ function dropCard(id) {
   e?.pin.remove();
   els.delete(id);
   cards.delete(id);
-  [...strings.values()].forEach((s) => (s.from === id || s.to === id) && dropString(s.id));
+  stringsOf(id).forEach((s) => dropString(s.id));
+  if (fresh.delete(id)) showFresh();
+  if (following === id) follow(null);
   if (tying === id) tie(null);
   if (picked === id) picked = null;
   $("empty").hidden = cards.size > 0;
+  relight();
 }
 function dropString(id) {
   const e = knots.get(id);
@@ -211,12 +318,14 @@ function dropString(id) {
   knots.delete(id);
   strings.delete(id);
   if (openKnot === id) closeKnot(false);
+  relight();
 }
 
 /* ---- camera ---- */
 function look() {
   $("world").style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
   $("view").style.backgroundPosition = `${cam.x}px ${cam.y}px`;
+  placePings();
 }
 const toWorld = (x, y) => ({ x: (x - cam.x) / cam.k, y: (y - cam.y) / cam.k });
 function zoom(k, x = innerWidth / 2, y = innerHeight / 2) {
@@ -241,8 +350,33 @@ function fit() {
   }
   look();
 }
+let landing;
+function flyTo(x, y) {
+  $("view").classList.add("flying");
+  clearTimeout(landing);
+  landing = setTimeout(land, 400);
+  cam.k = Math.max(cam.k, 0.8);
+  cam.x = innerWidth / 2 - x * cam.k;
+  cam.y = innerHeight / 2 - y * cam.k;
+  look();
+}
+const land = () => $("view").classList.remove("flying");
+const middleOf = (id) => ({ x: cards.get(id).x + 100, y: cards.get(id).y + els.get(id).card.offsetHeight / 2 });
+const onScreen = (p, edge = 0) => {
+  const x = p.x * cam.k + cam.x, y = p.y * cam.k + cam.y;
+  return x >= edge && y >= edge && x <= innerWidth - edge && y <= innerHeight - edge;
+};
+function flyToCard(id) {
+  const p = middleOf(id);
+  flyTo(p.x, p.y);
+  pick(id);
+}
+function reveal(id) {
+  if (cards.has(id) && !onScreen(middleOf(id), 40)) flyToCard(id);
+}
 $("view").addEventListener("wheel", (e) => {
   e.preventDefault();
+  land();
   const unit = e.deltaMode === 1 ? 16 : 1;
   if (e.ctrlKey || e.metaKey || (e.deltaX === 0 && Math.abs(e.deltaY) >= 100)) {
     zoom(cam.k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * unit)) * (e.ctrlKey ? 0.01 : 0.004)), e.clientX, e.clientY);
@@ -262,12 +396,18 @@ let press = null;
 function longPress(id, x, y) {
   endDrag(null);
   navigator.vibrate?.(15);
-  showColors("card", id, x, y);
+  id ? showColors("card", id, x, y) : ping(x, y);
 }
 let drag = null, pinch = null, temp = null, lastSent = 0;
 $("view").addEventListener("pointerdown", (e) => {
   closeColors();
+  closeMaker();
+  land();
   if (e.button || (e.ctrlKey && e.pointerType === "mouse")) return; // right-click, or its Mac twin
+  if (e.altKey) {
+    e.preventDefault();
+    return ping(e.clientX, e.clientY);
+  }
   touches.set(e.pointerId, e);
   if (touches.size === 2) {
     endDrag(null);
@@ -286,7 +426,7 @@ $("view").addEventListener("pointerdown", (e) => {
     const c = cards.get(card.dataset.id);
     drag = { mode: "card", id: c.id, x: c.x, y: c.y, ...at };
   } else drag = { mode: "pan", x: cam.x, y: cam.y, ...at };
-  if (e.pointerType === "touch" && drag.mode !== "pan") press = setTimeout(longPress, 550, drag.id, e.clientX, e.clientY);
+  if (e.pointerType === "touch") press = setTimeout(longPress, 550, drag.id, e.clientX, e.clientY);
   $("view").setPointerCapture(e.pointerId);
   e.preventDefault();
 });
@@ -364,16 +504,17 @@ function endDrag(e) {
   if (d.mode === "card") {
     els.get(d.id)?.card.classList.remove("held");
     const c = cards.get(d.id);
-    if (d.moved && c) edit("put", "card", d.id, { x: c.x, y: c.y });
+    if (d.moved && c) edit("put", "card", d.id, { x: c.x, y: c.y }, { before: { x: d.x, y: d.y } });
   }
   if (!e) return tie(null);
   if (d.mode === "tie") {
-    if (d.moved) join(d.id, cardAt(e));
+    if (d.moved) cardAt(e) ? join(d.id, cardAt(e)) : offerCard(d.id, e);
     else if (tying) join(tying, d.id);
     else tie(d.id);
   } else if (!d.moved) {
     if (tying) return join(tying, d.mode === "card" ? d.id : null);
     pick(d.mode === "card" ? d.id : null);
+    if (d.mode === "pan") follow(null);
     const field = d.target.closest(".title, .text");
     if (field) startEditing(field);
   }
@@ -388,6 +529,10 @@ for (const type of ["pointerup", "pointercancel"]) {
     endDrag(type === "pointerup" ? e : null);
   });
 }
+// Otherwise a right-click on a card's words starts editing them instead of opening the menu.
+$("view").addEventListener("mousedown", (e) => {
+  if ((e.button === 2 || e.ctrlKey) && !e.target.closest(".editing")) e.preventDefault();
+});
 $("view").addEventListener("contextmenu", (e) => {
   if (e.target.closest(".editing")) return; // leave spell check alone
   e.preventDefault();
@@ -397,34 +542,253 @@ $("view").addEventListener("contextmenu", (e) => {
   else if (card) showColors("card", card.dataset.id, e.clientX, e.clientY);
 });
 $("view").addEventListener("dblclick", (e) => {
-  if (e.target.closest(".card, .pin, button, [data-string]")) return;
+  if (e.altKey || e.target.closest(".card, .pin, button, [data-string]")) return;
   const p = toWorld(e.clientX, e.clientY);
   addCard("note", p.x - 100, p.y - 20);
 });
 $("view").addEventListener("click", (e) => {
+  if (e.altKey) return; // that was a ping
   const remove = e.target.closest(".remove");
   const string = e.target.closest("[data-string]");
   if (string) return showKnot(string.dataset.string, e);
   // Pointer taps on a pin are handled above; detail 0 means the keyboard did it.
   const pin = e.target.closest(".pin");
   if (pin && e.detail === 0) return tying ? join(tying, pin.dataset.id) : tie(pin.dataset.id);
+  const start = e.target.closest(".follow");
+  if (start) return follow(start.closest(".card").dataset.id);
   if (!remove) return;
   const id = remove.closest(".card").dataset.id;
   const title = cards.get(id).title || "Card";
-  edit("del", "card", id);
-  toast(`${title} removed.`, () => send({ op: "restore", kind: "card", id }));
+  const entry = edit("del", "card", id);
+  toast(`${title} removed.`, () => reverse(entry, done, undone));
 });
 function pick(id) {
   if (picked) els.get(picked)?.card.classList.remove("picked");
   picked = id;
-  if (id) els.get(id).card.classList.add("picked");
+  if (!id) return;
+  els.get(id).card.classList.add("picked");
+  markSeen(id);
 }
 
+/* ---- new card on the end of a string ---- */
+function offerCard(from, e) {
+  if (!document.elementFromPoint(e.clientX, e.clientY)?.closest("#view")) return tie(null);
+  const p = toWorld(e.clientX, e.clientY);
+  // The string stays up, loose end and all, until a kind of card is chosen.
+  els.forEach((x) => x.card.classList.remove("target"));
+  const box = $("maker");
+  box.hidden = false;
+  box.style.left = `${Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, e.clientX - box.offsetWidth / 2))}px`;
+  box.style.top = `${Math.max(8, Math.min(innerHeight - box.offsetHeight - 8, e.clientY + 10))}px`;
+  box.onclick = ({ target: { dataset: { type } } }) => {
+    if (!type) return;
+    closeMaker();
+    if (!cards.has(from)) return;
+    together(() => {
+      const id = addCard(type, p.x - (type === "theory" ? 110 : 100), p.y - 10);
+      edit("new", "string", newId(), { from, to: id, label: "", hunch: false });
+    });
+  };
+  box.querySelector("button").focus();
+}
+function closeMaker() {
+  if ($("maker").hidden) return;
+  $("maker").hidden = true;
+  tie(null);
+}
+
+/* ---- search and follow: both dim whatever is beside the point ---- */
+let following = null, steps = 1, hits = [], hit = -1, lighting = 0;
+function relight() {
+  lighting ||= requestAnimationFrame(() => {
+    lighting = 0;
+    const words = $("finder").hidden ? "" : $("find").value.trim().toLowerCase();
+    const lit = following ? within(following, steps) : words ? search(words) : null;
+    const dim = (id) => Boolean(lit) && !lit.has(id);
+    els.forEach((e, id) => {
+      e.card.classList.toggle("dim", dim(id));
+      e.pin.classList.toggle("dim", dim(id));
+      e.card.classList.toggle("found", !following && id === hits[hit]);
+    });
+    knots.forEach((e, id) => {
+      const s = strings.get(id), off = dim(s.from) || dim(s.to);
+      e.g.classList.toggle("dim", off);
+      e.label.classList.toggle("dim", off);
+    });
+  });
+}
+function within(id, far) {
+  const lit = new Set([id]);
+  for (let i = 0; i < far; i++) {
+    for (const from of [...lit]) stringsOf(from).forEach((s) => lit.add(s.from).add(s.to));
+  }
+  return lit;
+}
+function follow(id) {
+  if (id) closeFinder();
+  following = id;
+  $("trail").hidden = !id;
+  if (id) {
+    $("trail-name").textContent = cards.get(id).title || HINTS[cards.get(id).type][0];
+    $("further").checked = steps === 2;
+  }
+  relight();
+}
+$("further").onchange = (e) => { steps = e.target.checked ? 2 : 1; relight(); };
+$("stop").onclick = () => follow(null);
+
+function search(words) {
+  const was = hits[hit];
+  hits = [...cards.values()]
+    .filter((c) => [c.title, c.text, c.author, c.stamp, HINTS[c.type][0], ...stringsOf(c.id).map((s) => s.label)]
+      .join("\n").toLowerCase().includes(words))
+    .sort((a, b) => a.y - b.y || a.x - b.x)
+    .map((c) => c.id);
+  hit = hits.indexOf(was);
+  countHits();
+  return new Set(hits);
+}
+function countHits() {
+  $("count").textContent = !$("find").value.trim() ? "" : !hits.length ? "None" : hit < 0 ? `${hits.length} found` : `${hit + 1} of ${hits.length}`;
+}
+function openFinder() {
+  follow(null);
+  closeKnot(true);
+  $("finder").hidden = false;
+  $("find").select();
+  relight();
+}
+function closeFinder() {
+  $("finder").hidden = true;
+  hits = [];
+  hit = -1;
+  relight();
+}
+$("search").onclick = () => ($("finder").hidden ? openFinder() : closeFinder());
+$("find").oninput = () => { hit = -1; hits = []; countHits(); relight(); };
+$("find").onkeydown = (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  e.preventDefault();
+  const words = e.target.value.trim().toLowerCase();
+  if (words) search(words);
+  if (!hits.length) return;
+  hit = e.shiftKey ? (hit <= 0 ? hits.length : hit) - 1 : (hit + 1) % hits.length;
+  countHits();
+  flyToCard(hits[hit]);
+  relight();
+};
+$("close-finder").onclick = closeFinder;
+
+/* ---- new since you last looked: remembered per device ---- */
+const seenKey = `board-seen:${base}`;
+const fresh = new Set();
+let seenUpTo = "";
+try {
+  const saved = JSON.parse(localStorage.getItem(seenKey));
+  seenUpTo = saved?.at || "";
+  saved?.left.forEach((id) => fresh.add(id));
+} catch { /* start over */ }
+/* Compares the server's own times, so a wrong clock here doesn't matter. */
+function findFresh() {
+  for (const id of [...fresh]) cards.has(id) || fresh.delete(id);
+  let latest = seenUpTo;
+  cards.forEach((c) => {
+    if (!c.updated) return;
+    if (seenUpTo && c.updated > seenUpTo && c.updated_by !== me) fresh.add(c.id);
+    if (c.updated > latest) latest = c.updated;
+  });
+  // An empty board still counts as a visit.
+  seenUpTo = latest || "0";
+}
+function noteChange(item, was) {
+  if (item.updated === was?.updated) return; // only moved
+  if (item.updated > seenUpTo) seenUpTo = item.updated;
+  if (item.updated_by === me) fresh.delete(item.id);
+  else if (document.hidden) fresh.add(item.id);
+  showFresh();
+}
+function markSeen(id) {
+  if (!fresh.delete(id)) return;
+  els.get(id)?.card.classList.remove("fresh");
+  showFresh();
+}
+function showFresh() {
+  localStorage.setItem(seenKey, JSON.stringify({ at: seenUpTo, left: [...fresh] }));
+  $("news").hidden = !fresh.size;
+  $("next-new").textContent = `${fresh.size} new`;
+}
+$("next-new").onclick = () => {
+  const [next] = [...fresh].sort((a, b) => (cards.get(a).updated < cards.get(b).updated ? -1 : 1));
+  if (next) flyToCard(next);
+};
+$("all-seen").onclick = () => [...fresh].forEach(markSeen);
+
+/* ---- pings: "look here", in your color, gone in a few seconds ---- */
+const pings = new Set();
+function ping(x, y) {
+  const p = toWorld(x, y);
+  p.x = Math.round(p.x);
+  p.y = Math.round(p.y);
+  showPing(p.x, p.y, me);
+  signal({ op: "ping", ...p });
+}
+function showPing(x, y, name) {
+  const p = { x, y, ring: make("div", "ping", $("pings")), arrow: make("button", "arrow", $("arrows")) };
+  p.ring.dataset.color = p.arrow.dataset.color = colorFor(name);
+  make("span", "", p.ring).textContent = name;
+  p.point = make("i", "", p.arrow);
+  make("span", "", p.arrow).textContent = name;
+  p.arrow.setAttribute("aria-label", `Go to where ${name || "someone"} is pointing`);
+  p.arrow.onclick = () => flyTo(x, y);
+  pings.add(p);
+  placePings();
+  setTimeout(() => {
+    p.ring.remove();
+    p.arrow.remove();
+    pings.delete(p);
+  }, 6000);
+}
+function placePings() {
+  for (const p of pings) {
+    const x = p.x * cam.k + cam.x, y = p.y * cam.k + cam.y;
+    p.ring.style.left = `${x}px`;
+    p.ring.style.top = `${y}px`;
+    p.arrow.hidden = onScreen(p);
+    if (p.arrow.hidden) continue;
+    const cx = innerWidth / 2, cy = innerHeight / 2, dx = x - cx, dy = y - cy;
+    const reach = Math.min((cx - 70) / Math.abs(dx || 1), (cy - 90) / Math.abs(dy || 1));
+    p.arrow.style.left = `${cx + dx * reach}px`;
+    p.arrow.style.top = `${cy + dy * reach}px`;
+    p.point.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
+  }
+}
+addEventListener("resize", placePings);
+
 /* ---- writing on cards ---- */
-let typing = null;
+let typing = null, writers = {}, writingOn = "";
+/* Runs after focus settles, so going from title to text doesn't flicker. */
+function reportWriting() {
+  setTimeout(() => {
+    const id = document.querySelector(".editing")?.closest(".card").dataset.id || "";
+    if (id === writingOn) return;
+    writingOn = id;
+    signal({ op: "writing", id });
+  });
+}
+const read = (box) => box.innerText.replace(/\n$/, "").slice(0, box.dataset.field === "title" ? 120 : 4000);
+/* Someone else changed the box you are in. Show it unless you have typed. */
+function takeIn(box, value) {
+  if (value === box.saved || read(box) !== box.saved || Date.now() - (box.savedAt || 0) < 2000) return;
+  box.textContent = box.saved = value;
+  getSelection().selectAllChildren(box);
+  getSelection().collapseToEnd();
+}
 function startEditing(box) {
   if (box.classList.contains("editing")) return;
+  box.saved = read(box);
+  box.run = newId();
   box.classList.add("editing");
+  reportWriting();
   box.contentEditable = "plaintext-only";
   box.focus();
   getSelection().selectAllChildren(box);
@@ -436,8 +800,12 @@ function blurEditing() {
 function saveField(box) {
   clearTimeout(typing);
   const id = box.closest(".card")?.dataset.id, f = box.dataset.field;
-  const value = box.innerText.replace(/\n$/, "").slice(0, f === "title" ? 120 : 4000);
-  if (cards.has(id) && cards.get(id)[f] !== value) edit("put", "card", id, { [f]: value });
+  const value = read(box);
+  // Only what was typed here: sending an untouched box would undo someone else's change.
+  if (!cards.has(id) || value === box.saved) return;
+  box.saved = value;
+  box.savedAt = Date.now();
+  edit("put", "card", id, { [f]: value }, { run: box.run });
 }
 $("cards").addEventListener("focusin", (e) => e.target.dataset.field && startEditing(e.target));
 $("cards").addEventListener("input", (e) => {
@@ -449,6 +817,7 @@ $("cards").addEventListener("focusout", (e) => {
   if (!box.dataset.field) return;
   saveField(box);
   box.classList.remove("editing");
+  reportWriting();
   box.contentEditable = "false";
   const c = cards.get(box.closest(".card")?.dataset.id);
   if (c) box.textContent = c[box.dataset.field];
@@ -460,11 +829,28 @@ $("cards").addEventListener("keydown", (e) => {
   }
 });
 addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  blurEditing();
-  closeKnot(true);
-  closeColors();
-  tie(null);
+  if (document.querySelector("dialog[open]")) return;
+  if (e.key === "Escape") {
+    const busy = tying || document.querySelector(".editing, #knot:not([hidden]), #colors:not([hidden]), #maker:not([hidden])");
+    blurEditing();
+    closeKnot(true);
+    closeColors();
+    closeMaker();
+    tie(null);
+    if (busy) return;
+    closeFinder();
+    follow(null);
+    return;
+  }
+  if (e.target.closest?.("input, .editing")) return; // typing, where the browser has its own undo
+  if (e.key === "/" && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    openFinder();
+  } else if ((e.ctrlKey || e.metaKey) && !e.altKey && ["z", "y"].includes(e.key.toLowerCase())) {
+    e.preventDefault();
+    if (drag) return;
+    e.shiftKey || e.key.toLowerCase() === "y" ? redo() : undo();
+  }
 });
 addEventListener("pagehide", blurEditing);
 
@@ -473,6 +859,7 @@ function addCard(type, x, y) {
   edit("new", "card", id, { type, x: Math.round(x), y: Math.round(y) });
   pick(id);
   startEditing(els.get(id).title);
+  return id;
 }
 $("add").addEventListener("click", (e) => {
   const type = e.target.dataset.type;
@@ -487,7 +874,7 @@ $("add").addEventListener("click", (e) => {
 
 /* ---- colors ---- */
 function swatches(box, kind, id) {
-  const now = colorOf((kind === "card" ? cards : strings).get(id));
+  const now = colorOf(storeOf(kind).get(id));
   box.replaceChildren(...COLORS.map((color) => {
     const b = make("button", "");
     const whose = Object.keys(playerColors).filter((n) => playerColors[n] === color).join(", ");
@@ -496,8 +883,8 @@ function swatches(box, kind, id) {
     b.setAttribute("aria-label", b.title);
     b.setAttribute("aria-pressed", color === now);
     b.onclick = () => {
-      if ((kind === "card" ? cards : strings).has(id)) edit("put", kind, id, { color });
-      if (box === $("colors")) closeColors();
+      if (storeOf(kind).has(id)) edit("put", kind, id, { color });
+      if (box === $("pin-colors")) closeColors();
       else swatches(box, kind, id);
     };
     return b;
@@ -506,13 +893,29 @@ function swatches(box, kind, id) {
 function showColors(kind, id, x, y) {
   closeKnot(true);
   tie(null);
-  if (!(kind === "card" ? cards : strings).has(id)) return;
+  if (!storeOf(kind).has(id)) return;
   const box = $("colors");
-  box.setAttribute("aria-label", kind === "card" ? "Pin color" : "String color");
-  swatches(box, kind, id);
+  $("pin-colors").setAttribute("aria-label", kind === "card" ? "Pin color" : "String color");
+  swatches($("pin-colors"), kind, id);
+  $("stamps").hidden = kind !== "card";
+  if (kind === "card") stampButtons(id);
   box.hidden = false;
   box.style.left = `${Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, x + 6))}px`;
   box.style.top = `${Math.max(8, Math.min(innerHeight - box.offsetHeight - 8, y + 6))}px`;
+}
+function stampButtons(id) {
+  const now = cards.get(id).stamp || "";
+  $("stamps").replaceChildren(...STAMPS.map((stamp) => {
+    const b = make("button", "");
+    b.textContent = stamp;
+    b.setAttribute("aria-pressed", stamp === now);
+    b.title = stamp === now ? "Take this stamp off" : "";
+    b.onclick = () => {
+      if (cards.has(id)) edit("put", "card", id, { stamp: stamp === now ? "" : stamp });
+      closeColors();
+    };
+    return b;
+  }));
 }
 function closeColors() {
   $("colors").hidden = true;
@@ -547,10 +950,8 @@ function closeKnot(save) {
 }
 $("knot").onsubmit = (e) => { e.preventDefault(); closeKnot(true); };
 $("cut").onclick = () => {
-  const { from, to, label, hunch, ...s } = strings.get(openKnot);
-  const color = colorOf(s);
-  edit("del", "string", openKnot);
-  toast("String cut.", () => cards.has(from) && cards.has(to) && edit("new", "string", newId(), { from, to, label, hunch, color }));
+  const entry = edit("del", "string", openKnot);
+  toast("String cut.", () => reverse(entry, done, undone));
 };
 
 /* ---- names and messages ---- */
@@ -584,6 +985,7 @@ function offerNames(names) {
 }
 $("who").addEventListener("submit", (e) => { e.preventDefault(); setName($("other").value); });
 $("who").addEventListener("cancel", (e) => me || e.preventDefault());
+$("help").onclick = () => $("how").showModal();
 $("me").onclick = () => $("who").showModal();
 if (me) setName(me);
 $("export").href = `${base}/export.json`;
