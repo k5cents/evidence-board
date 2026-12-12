@@ -31,6 +31,7 @@ KEY = re.compile(r"[A-Za-z0-9_-]{16,40}")
 ID = re.compile(r"[a-z0-9]{6,24}")
 TYPES = ("note", "person", "place", "clue", "theory")
 COLORS = ("red", "blue", "green", "yellow", "purple", "white")
+STAMPS = ("confirmed", "ruled out", "dead")
 NO_COLOR = "yellow"  # for names the board has no color for
 MAX_CARDS, MAX_STRINGS = 1000, 3000
 KEEP_BACKUPS = 60
@@ -84,13 +85,19 @@ def color(v):
     return v
 
 
+def stamp(v):
+    if v not in ("", *STAMPS):
+        raise ValueError("unknown stamp")
+    return v
+
+
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
-             "x": coord, "y": coord, "color": color},
+             "x": coord, "y": coord, "color": color, "stamp": stamp},
     "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
 }
 DEFAULTS = {  # an empty color means the author's own
-    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": ""},
+    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": ""},
     "string": {"label": "", "hunch": False, "color": ""},
 }
 
@@ -101,7 +108,8 @@ class Board:
         self.path = DATA / f"{key}.json"
         self.state = json.loads(self.path.read_text())
         self.clients = {}  # websocket -> display name
-        self.trash = {}    # card id -> (card, its strings), for undo
+        self.writing = {}  # websocket -> id of the card being written on
+        self.trash = {}    # id -> (kind, the card or string, strings cut with it), for undo
         self.saver = None
 
     def items(self, kind):
@@ -130,15 +138,8 @@ class Board:
             return [{"ev": "put", "kind": kind, "item": items[id_]}]
         if op == "del":
             return self._delete(items, kind, id_)
-        if op == "restore" and kind == "card" and id_ in self.trash:
-            card, strings = self.trash.pop(id_)
-            self.state["cards"][id_] = card
-            events = [{"ev": "put", "kind": "card", "item": card}]
-            for s in strings:
-                if s["from"] in self.state["cards"] and s["to"] in self.state["cards"]:
-                    self.state["strings"][s["id"]] = s
-                    events.append({"ev": "put", "kind": "string", "item": s})
-            return events
+        if op == "restore" and self.trash.get(id_, ("",))[0] == kind:
+            return self._restore(id_)
         return []
 
     def _clean(self, kind, msg):
@@ -155,29 +156,45 @@ class Board:
         item = {"id": id_, **DEFAULTS[kind], **self._clean(kind, msg)}
         if kind == "string":
             a, b = item.get("from"), item.get("to")
-            cards = self.state["cards"]
-            if a == b or a not in cards or b not in cards:
-                return []
-            if any({s["from"], s["to"]} == {a, b} for s in items.values()):
+            if a == b or not self._can_tie(a, b):
                 return []
         item.update(author=who, created=now(), updated=now(), updated_by=who)
         items[id_] = item
         return [{"ev": "put", "kind": kind, "item": item}]
 
+    def _can_tie(self, a, b):
+        cards = self.state["cards"]
+        return a in cards and b in cards and not any(
+            {s["from"], s["to"]} == {a, b} for s in self.state["strings"].values())
+
+    def _restore(self, id_):
+        kind, item, strings = self.trash.pop(id_)
+        events = []
+        if kind == "card":
+            self.state["cards"][id_] = item
+            events.append({"ev": "put", "kind": "card", "item": item})
+        else:
+            strings = [item]
+        for s in strings:
+            if self._can_tie(s["from"], s["to"]):
+                self.state["strings"][s["id"]] = s
+                events.append({"ev": "put", "kind": "string", "item": s})
+        return events
+
     def _delete(self, items, kind, id_):
         item = items.pop(id_, None)
         if not item:
             return []
-        events = [{"ev": "del", "kind": kind, "id": id_}]
+        events, cut = [{"ev": "del", "kind": kind, "id": id_}], []
         if kind == "card":
             strings = self.state["strings"]
             cut = [s for s in strings.values() if id_ in (s["from"], s["to"])]
             for s in cut:
                 del strings[s["id"]]
                 events.append({"ev": "del", "kind": "string", "id": s["id"]})
-            self.trash[id_] = (item, cut)
-            while len(self.trash) > 100:
-                del self.trash[next(iter(self.trash))]
+        self.trash[id_] = (kind, item, cut)
+        while len(self.trash) > 300:
+            del self.trash[next(iter(self.trash))]
         return events
 
     def save(self):
@@ -209,6 +226,32 @@ class Board:
     async def send_people(self):
         await self.send({"ev": "here", "names": sorted({n for n in self.clients.values() if n})})
 
+    async def send_writing(self):
+        cards = {}
+        for ws, id_ in self.writing.items():
+            if name := self.clients.get(ws):
+                cards.setdefault(id_, []).append(name)
+        await self.send({"ev": "writing", "cards": cards})
+
+    async def signal(self, ws, msg):
+        """Handle what only matters right now and is never saved."""
+        op = msg.get("op")
+        if op == "who":
+            self.clients[ws] = text(30)(msg.get("name")).strip()
+            await self.send_people()
+            await self.send_writing()
+        elif op == "writing":
+            self.writing.pop(ws, None)
+            if msg.get("id"):
+                self.writing[ws] = matches(ID)(msg["id"])
+            await self.send_writing()
+        elif op == "ping":
+            await self.send({"ev": "ping", "name": self.clients.get(ws, ""),
+                             "x": coord(msg.get("x")), "y": coord(msg.get("y"))}, skip=ws)
+        else:
+            return False
+        return True
+
     def export(self):
         """The board as a reader wants it: strings carry the titles they join."""
         cards = self.state["cards"]
@@ -227,8 +270,9 @@ class Board:
         return {
             "board": self.state["name"],
             "exported": now(),
-            "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string.",
-            "cards": [{**c, "color": shade(c), "loose": c["id"] not in tied} for c in cards.values()],
+            "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string; "
+                     "'stamp' is the players' verdict.",
+            "cards": [{"stamp": "", **c, "color": shade(c), "loose": c["id"] not in tied} for c in cards.values()],
             "strings": strings,
         }
 
@@ -370,9 +414,7 @@ async def live(request):
                 msg = json.loads(raw.data)
                 if not isinstance(msg, dict):
                     raise ValueError("bad message")
-                if msg.get("op") == "who":
-                    board.clients[ws] = text(30)(msg.get("name")).strip()
-                    await board.send_people()
+                if await board.signal(ws, msg):
                     continue
                 events = board.apply(msg, board.clients.get(ws) or "Someone")
             except (ValueError, TypeError) as err:
@@ -386,7 +428,9 @@ async def live(request):
                 await board.send(event, skip=ws if moving else None)
     finally:
         board.clients.pop(ws, None)
+        board.writing.pop(ws, None)
         await board.send_people()
+        await board.send_writing()
     return ws
 
 
