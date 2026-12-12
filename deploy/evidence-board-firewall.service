@@ -1,0 +1,16 @@
+[Unit]
+Description=Block outgoing connections from the evidence-board container
+DefaultDependencies=no
+After=local-fs.target
+Before=docker.service network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/evidence-board.nft
+ExecReload=/usr/sbin/nft -f /etc/evidence-board.nft
+ExecStop=/usr/sbin/nft delete table inet evidence_board
+
+[Install]
+WantedBy=multi-user.target

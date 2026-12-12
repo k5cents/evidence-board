@@ -7,7 +7,7 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 ## Run it
 
 ```bash
-mkdir -p data   # must be writable by uid 1000
+mkdir -p data && sudo chown 8780:8780 data   # the container's user
 docker compose up -d --build
 docker compose exec evidence-board python board.py new "Case name" --people Ann:red,Bob:blue
 ```
@@ -28,6 +28,14 @@ To put it online, run it behind a reverse proxy that handles HTTPS and WebSocket
 board.example.com {
     reverse_proxy localhost:8780
 }
+```
+
+The container runs read-only, without privileges, and with limits on CPU and processes. The board never needs to start a connection, so on a Linux host you can also block its container from your network and the internet:
+
+```bash
+sudo install -m 644 deploy/evidence-board.nft /etc/
+sudo install -m 644 deploy/evidence-board-firewall.service /etc/systemd/system/
+sudo systemctl enable --now evidence-board-firewall
 ```
 
 ## Use it

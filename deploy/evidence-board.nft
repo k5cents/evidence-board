@@ -1,0 +1,16 @@
+#!/usr/sbin/nft -f
+# The board only ever answers visitors. Drop every connection its container
+# starts: to this host, to the local network and to the internet.
+# A separate table, so Docker's own rules are left alone.
+table inet evidence_board
+delete table inet evidence_board
+table inet evidence_board {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        iifname "br-board" ct state != { established, related } counter drop
+    }
+    chain forward {
+        type filter hook forward priority -10; policy accept;
+        iifname "br-board" ct state != { established, related } counter drop
+    }
+}
