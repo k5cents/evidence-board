@@ -474,11 +474,11 @@ function boxOf(id) {
 const around = (boxes) => boxes.reduce((a, b) => (
   { l: Math.min(a.l, b.l), t: Math.min(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) }));
 const touching = (a, b, gap = 0) => a.l < b.r + gap && b.l < a.r + gap && a.t < b.b + gap && b.t < a.b + gap;
-const everything = () => [...[...cards.keys()].map(boxOf), ...[...areas.values()].map(plotOf)];
+const everything = () => [...[...cards.keys()].map(boxOf), ...[...areas.values()].map((a) => ({ ...plotOf(a), t: a.y - 40 }))]; // with their names
 function fit(boxes = everything()) {
   if (boxes.length) {
     const b = around(boxes);
-    const top = 80, bottom = 80, side = 30;
+    const top = $("plate").getBoundingClientRect().bottom + 14, bottom = 80, side = 30;
     cam.k = Math.min(1, Math.max(0.15, Math.min((innerWidth - side * 2) / (b.r - b.l), (innerHeight - top - bottom) / (b.b - b.t))));
     cam.x = innerWidth / 2 - ((b.l + b.r) / 2) * cam.k;
     cam.y = top + (innerHeight - top - bottom) / 2 - ((b.t + b.b) / 2) * cam.k;
