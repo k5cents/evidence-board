@@ -176,7 +176,7 @@ nav > *:hover { background: #ffffff1f; }
 nav > [aria-pressed=true] { background: var(--paper); color: var(--ink); }
 #add { left: 50%; transform: translateX(-50%); }
 #tools { right: 12px; }
-@media (max-width: 1000px) {
+@media (max-width: 1120px) {
   #tools { bottom: max(70px, calc(env(safe-area-inset-bottom) + 56px)); }
 }
 @media (max-width: 480px) { nav > * { padding: 10px; font-size: 14px; } }
@@ -226,7 +226,7 @@ input:not([type=checkbox], [type=range]) { width: 100%; font-size: 16px; padding
 #maker { display: flex; gap: 6px; }
 #maker button { border: 1px solid var(--ink); background: none; padding: 6px 10px; }
 #maker button:hover { background: #0000001a; }
-#how { width: min(520px, 92vw); }
+#how { width: min(600px, 92vw); }
 #how dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; margin: 14px 0 18px; font-size: 14px; }
 #how dt { font-weight: 700; }
 #how dd { margin: 0; }
