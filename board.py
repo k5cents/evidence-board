@@ -32,14 +32,16 @@ ID = re.compile(r"[a-z0-9]{6,24}")
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 TYPES = ("note", "person", "place", "clue", "theory")
 COLORS = ("red", "blue", "green", "yellow", "purple", "white")
+HANDS = ("draft", "quick", "pen", "script", "slant", "marker", "machine", "book")  # web/fonts
 STAMPS = ("confirmed", "ruled out", "dead")
 NO_COLOR = "yellow"  # for names the board has no color for
 LIMITS = {"card": 1000, "string": 3000, "area": 100}
+MAX_HANDS = 100  # names with a handwriting of their own
 MAX_MOVES = 500  # cards in one message
 KEEP_BACKUPS = 60
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    "connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 )
 
 
@@ -93,6 +95,12 @@ def color(v):
     return v
 
 
+def hand(v):
+    if v not in ("", *HANDS):
+        raise ValueError("unknown handwriting")
+    return v
+
+
 def stamp(v):
     if v not in ("", *STAMPS):
         raise ValueError("unknown stamp")
@@ -118,6 +126,7 @@ class Board:
         self.path = DATA / f"{key}.json"
         self.state = json.loads(self.path.read_text())
         self.state.setdefault("areas", {})  # boards from before areas
+        self.state.setdefault("hands", {})  # name -> handwriting, for those who chose one
         self.clients = {}  # websocket -> display name
         self.writing = {}  # websocket -> id of the card being written on
         self.trash = {}    # id -> (kind, the card or string, strings cut with it), for undo
@@ -131,6 +140,8 @@ class Board:
         op, kind, id_ = msg.get("op"), msg.get("kind"), msg.get("id")
         if op == "move":
             return self._move(msg)
+        if op == "hand":
+            return self._hand(hand(msg.get("hand")), who)
         if kind not in FIELDS:
             raise ValueError("unknown kind")
         matches(ID)(id_)
@@ -154,6 +165,15 @@ class Board:
         if op == "restore" and self.trash.get(id_, ("",))[0] == kind:
             return self._restore(id_)
         return []
+
+    def _hand(self, style, who):
+        hands = self.state["hands"]
+        if style and who not in hands and len(hands) >= MAX_HANDS:
+            raise ValueError("too many names have their own handwriting")
+        hands.pop(who, None)
+        if style:
+            hands[who] = style
+        return [{"ev": "hand", "name": who, "hand": style}]
 
     def _move(self, msg):
         """Move many things at once. Like any move, it doesn't count as a change."""
@@ -439,6 +459,11 @@ async def asset(request):
     return web.FileResponse(WEB / request.match_info["name"])
 
 
+async def font(request):
+    return web.FileResponse(WEB / "fonts" / f"{request.match_info['name']}.woff2", headers={
+        "Content-Type": "font/woff2", "Cache-Control": "max-age=604800"})
+
+
 async def export(request):
     board = find(request)
     body = json.dumps(board.export(), indent=2, ensure_ascii=False)
@@ -482,10 +507,11 @@ async def live(request):
                 continue
             if events:
                 board.save_soon()
-            # Echoing a drag to the person dragging makes the card jump back.
-            moving = msg.get("op") == "move" or (msg.get("op") == "put" and set(msg["patch"]) <= {"x", "y"})
+            # Echoing a drag to the person dragging makes the card jump back, and
+            # echoing handwriting makes it flicker while they try a few.
+            mine = msg.get("op") in ("move", "hand") or (msg.get("op") == "put" and set(msg["patch"]) <= {"x", "y"})
             for event in events:
-                await board.send(event, skip=ws if moving else None)
+                await board.send(event, skip=ws if mine else None)
     finally:
         board.clients.pop(ws, None)
         board.writing.pop(ws, None)
@@ -532,6 +558,7 @@ def make_app():
         web.get("/", front),
         web.get("/healthz", healthz),
         web.get(r"/static/{name:(?:board\.js|board\.css|unlock\.js)}", asset),
+        web.get(rf"/static/fonts/{{name:(?:{'|'.join(HANDS)})}}.woff2", font),
         web.get("/b/{key}", page),
         web.get("/b/{key}/unlock", back),
         web.post("/b/{key}/unlock", unlock),
@@ -548,7 +575,7 @@ def create(name, people, colors=None):
     key = secrets.token_urlsafe(16)
     write(DATA / f"{key}.json",
           {"name": name, "people": people, "colors": colors or {}, "created": now(),
-           "cards": {}, "strings": {}, "areas": {}})
+           "cards": {}, "strings": {}, "areas": {}, "hands": {}})
     return key
 
 

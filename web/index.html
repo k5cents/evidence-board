@@ -22,7 +22,8 @@
 
 <header id="plate">
   <h1 id="name"></h1>
-  <p><span id="here"></span> <button id="me" type="button" title="Change your name"></button></p>
+  <p><span id="here"></span> <button id="me" type="button" title="Change your name"></button>
+    <button id="my-hand" type="button" title="Choose the handwriting on your cards" hidden>Handwriting</button></p>
   <p id="news" hidden><button type="button" id="next-new" title="Go to the next card that changed since you last looked"></button>
     <button type="button" id="all-seen">Mark all seen</button></p>
   <p id="asks" hidden><button type="button" id="next-ask" title="Go to the next card marked as an open question"></button></p>
@@ -118,6 +119,16 @@
   </form>
 </dialog>
 
+<dialog id="hand">
+  <form method="dialog">
+    <h2>Your handwriting</h2>
+    <p>Everyone sees your cards in the one you pick.</p>
+    <div id="hands" role="group" aria-label="Handwriting"></div>
+    <p><label class="check"><input type="checkbox" id="plain"> Show me every card in plain type instead</label></p>
+    <button type="submit">Done</button>
+  </form>
+</dialog>
+
 <dialog id="pasted">
   <h2>Pin what you pasted</h2>
   <p><label>Kind of card
@@ -162,6 +173,7 @@
       <dt>Alt-click anywhere</dt><dd>Show everyone where to look (Option on a Mac)</dd>
       <dt><kbd>/</kbd></dt><dd>Search; Enter for the next match</dd>
       <dt><kbd>Ctrl Z</kbd></dt><dd>Undo your last change (<kbd>Cmd Z</kbd> on a Mac); add Shift to redo</dd>
+      <dt>Handwriting</dt><dd>Pick the hand your cards are written in, or switch to plain type for yourself</dd>
       <dt>More</dt><dd>Recap what changed, rewind to an earlier day, or export</dd>
     </dl>
     <button type="submit">Got it</button>

@@ -17,8 +17,9 @@ const plots = new Map();   // area id -> its elements
 const cam = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 const COLORS = ["red", "blue", "green", "yellow", "purple", "white"];
 const STAMPS = ["confirmed", "ruled out", "dead"];
+const HANDS = { "": "The usual", draft: "Block letters", quick: "Quick", pen: "Felt tip", script: "Script", slant: "Slanted", marker: "Marker", machine: "Machine", book: "Old book" };
 const nameKey = `board-name:${base}`;
-let playerColors = {};
+let playerColors = {}, playerHands = {};
 let me = localStorage.getItem(nameKey) || "";
 let past = null; // while rewinding: the live board, kept up to date out of sight
 let picked = null, group = new Set(), tying = null, openKnot = null, seen = false;
@@ -70,10 +71,12 @@ function receive(msg) {
     Object.values(msg.cards).forEach((c) => cards.set(c.id, c));
     Object.values(msg.strings).forEach((s) => strings.set(s.id, s));
     Object.values(msg.areas || {}).forEach((a) => areas.set(a.id, a));
+    playerHands = Object.assign(Object.create(null), msg.hands); // names can be anything, even "constructor"
     waiting.forEach(applyLocal);
     $("name").textContent = document.title = msg.name;
     playerColors = msg.colors || {};
     offerNames(msg.people || []);
+    offerHands();
     findFresh();
     writers = {};
     redrawAll();
@@ -104,6 +107,8 @@ function receive(msg) {
     place(msg.items.filter(([kind, id]) => !dragging(kind, id)));
   } else if (msg.ev === "del") {
     drop(msg.kind, msg.id);
+  } else if (msg.ev === "hand") {
+    setHand(msg.name, msg.hand);
   } else if (msg.ev === "here") {
     $("here").textContent = msg.names.length > 1 ? `Here now: ${msg.names.join(", ")}.` : "";
   } else if (msg.ev === "writing") {
@@ -119,6 +124,7 @@ function receive(msg) {
 }
 function applyLocal(m) {
   if (m.op === "move") return setPlaces(m.items);
+  if (m.op === "hand") return (playerHands[me] = m.hand);
   const store = storeOf(m.kind);
   if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", question: false, author: me, ...m.patch });
   if (m.op === "put" && store.has(m.id)) Object.assign(store.get(m.id), m.patch);
@@ -304,6 +310,7 @@ function drawCard(id) {
     } else if (c.updated_by !== me) takeIn(e[f], c[f]);
   }
   linkUp();
+  e.card.dataset.hand = playerHands[c.author] || "";
   e.by.textContent = c.author || "";
   e.pin.dataset.color = colorOf(c);
   e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}${c.question ? ", an open question" : ""}`);
@@ -1671,6 +1678,8 @@ function setName(name) {
   if (!me) return;
   localStorage.setItem(nameKey, me);
   $("me").textContent = `You're ${me}`;
+  $("my-hand").hidden = false;
+  offerHands();
   if (ws?.readyState === 1) ws.send(JSON.stringify({ op: "who", name: me }));
   if ($("who").open) $("who").close();
 }
@@ -1684,6 +1693,40 @@ function offerNames(names) {
   }));
   if (!me && !$("who").open) $("who").showModal();
 }
+/* ---- handwriting: a card is in its author's, whoever edits it ---- */
+function setHand(name, hand) {
+  playerHands[name] = hand;
+  cards.forEach((c, id) => { if (c.author === name) els.get(id).card.dataset.hand = hand; });
+  offerHands();
+}
+function offerHands() {
+  if (!$("hands").childElementCount) {
+    for (const hand of Object.keys(HANDS)) {
+      const b = make("button", "", $("hands"));
+      b.dataset.hand = hand;
+      b.append(make("b", ""), make("small", ""));
+      b.onclick = () => {
+        setHand(me, hand);
+        send({ op: "hand", hand });
+      };
+    }
+  }
+  for (const b of $("hands").children) {
+    const { hand } = b.dataset;
+    const others = hand ? Object.keys(playerHands).filter((n) => n !== me && playerHands[n] === hand) : [];
+    b.firstChild.textContent = me;
+    b.lastChild.textContent = [HANDS[hand], ...others].join(", ");
+    b.setAttribute("aria-pressed", (playerHands[me] || "") === hand);
+  }
+}
+$("my-hand").onclick = () => { offerHands(); $("hand").showModal(); };
+$("plain").checked = localStorage.getItem("board-plain") === "yes";
+$("plain").onchange = () => {
+  document.body.classList.toggle("plain", $("plain").checked);
+  localStorage.setItem("board-plain", $("plain").checked ? "yes" : "");
+};
+$("plain").onchange();
+
 $("who").addEventListener("submit", (e) => { e.preventDefault(); setName($("other").value); });
 $("who").addEventListener("cancel", (e) => me || e.preventDefault());
 $("help").onclick = () => $("how").showModal();

@@ -30,6 +30,7 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 
 - **Live:** see who's here and who's writing. Edits made offline are sent when you reconnect.
 - **Player colors:** pins and string take the color of whoever placed them.
+- **Handwriting:** each player picks one of eight for their cards. Anyone can switch to plain type for themselves.
 - **Look here:** Alt-click (Option on a Mac) to point everyone at a spot.
 - **What's new:** step through cards others changed since you last looked.
 - **Card links:** copy a link that opens the board at one card. It opens the whole board, so share it with care.
@@ -89,3 +90,7 @@ Everything is in `data/`: `<key>.json` is the board and `<key>.lock` its hashed 
 ```bash
 .venv/bin/python -m unittest discover tests
 ```
+
+## Fonts
+
+The handwriting fonts in `web/fonts/` are trimmed copies of open fonts from Google Fonts. Their credits and licenses are in that folder.

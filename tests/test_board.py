@@ -258,6 +258,35 @@ class BoardTest(AioHTTPTestCase):
         with self.assertRaises(ValueError):
             live.apply({"op": "put", "kind": "card", "id": A, "patch": {"color": "url(x)"}}, "Ann")
 
+    async def test_each_player_has_a_handwriting(self):
+        ann, state = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        self.assertEqual(state["hands"], {})
+        await ann.send_json({"op": "hand", "hand": "marker"})
+        got = await self.until(bob, "hand")
+        self.assertEqual((got["name"], got["hand"]), ("Ann", "marker"))
+        _, state = await self.join("Cat")
+        self.assertEqual(state["hands"], {"Ann": "marker"})
+        for bad in ("url(x)", None, ["marker"]):
+            await bob.send_json({"op": "hand", "hand": bad})
+            self.assertIn("handwriting", (await self.until(bob, "error"))["text"])
+        await ann.send_json({"op": "hand", "hand": ""})
+        await self.until(bob, "hand")
+        live = self.app[board.BOARDS][self.url[3:]]
+        self.assertEqual(live.state["hands"], {})
+        for i in range(board.MAX_HANDS):
+            live.apply({"op": "hand", "hand": "pen"}, f"Guest {i}")
+        live.apply({"op": "hand", "hand": "book"}, "Guest 0")
+        with self.assertRaises(ValueError):
+            live.apply({"op": "hand", "hand": "pen"}, "One more")
+
+    async def test_fonts_are_served(self):
+        for name in board.HANDS:
+            r = await self.client.get(f"/static/fonts/{name}.woff2")
+            self.assertEqual((r.status, r.headers["Content-Type"]), (200, "font/woff2"))
+            self.assertEqual((await r.read())[:4], b"wOF2")
+        self.assertEqual((await self.client.get("/static/fonts/OFL.woff2")).status, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

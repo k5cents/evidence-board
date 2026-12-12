@@ -1,6 +1,7 @@
 :root {
   --cork: #a9794c; --ink: #2a211b; --string: #b3161b; --iron: #211c1a; --brass: #d9b06a; --paper: #f3ead6;
-  --hand: "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive;
+  --usual: "Bradley Hand", "Segoe Print", "Marker Felt", "Comic Sans MS", cursive;
+  --hand: var(--usual);
   --type: "American Typewriter", "Courier Prime", "Courier New", monospace;
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -33,6 +34,24 @@ button { cursor: pointer; }
 /* player colors: everything tied or pinned takes --c */
 [data-color=red] { --c: #b3161b; } [data-color=blue] { --c: #1d5fb0; } [data-color=green] { --c: #1f7a3a; }
 [data-color=yellow] { --c: #e0a912; } [data-color=purple] { --c: #74389a; } [data-color=white] { --c: #f1ede2; }
+
+/* handwriting: one per player. size-adjust brings them all to about the same size */
+@font-face { font-family: "Board draft"; src: url(/static/fonts/draft.woff2) format("woff2"); size-adjust: 92%; font-display: swap; }
+@font-face { font-family: "Board quick"; src: url(/static/fonts/quick.woff2) format("woff2"); size-adjust: 122%; font-display: swap; }
+@font-face { font-family: "Board pen"; src: url(/static/fonts/pen.woff2) format("woff2"); size-adjust: 100%; font-display: swap; }
+@font-face { font-family: "Board script"; src: url(/static/fonts/script.woff2) format("woff2"); size-adjust: 116%; font-display: swap; }
+@font-face { font-family: "Board slant"; src: url(/static/fonts/slant.woff2) format("woff2"); size-adjust: 92%; font-display: swap; }
+@font-face { font-family: "Board marker"; src: url(/static/fonts/marker.woff2) format("woff2"); size-adjust: 86%; font-display: swap; }
+@font-face { font-family: "Board machine"; src: url(/static/fonts/machine.woff2) format("woff2"); size-adjust: 112%; font-display: swap; }
+@font-face { font-family: "Board book"; src: url(/static/fonts/book.woff2) format("woff2"); size-adjust: 106%; font-display: swap; }
+[data-hand=draft] { --hand: "Board draft", var(--usual); }
+[data-hand=quick] { --hand: "Board quick", var(--usual); }
+[data-hand=pen] { --hand: "Board pen", var(--usual); }
+[data-hand=script] { --hand: "Board script", var(--usual); }
+[data-hand=slant] { --hand: "Board slant", var(--usual); }
+[data-hand=marker] { --hand: "Board marker", var(--usual); }
+[data-hand=machine] { --hand: "Board machine", var(--usual); }
+[data-hand=book] { --hand: "Board book", var(--usual); }
 
 /* areas: only the name and the corner take the pointer, so the cork inside still pans */
 .area { position: absolute; border: 4px solid var(--c); background: color-mix(in srgb, var(--c), transparent 84%); pointer-events: none; }
@@ -68,6 +87,7 @@ button { cursor: pointer; }
 .title, .text { overflow-wrap: anywhere; white-space: pre-wrap; cursor: text; min-height: 1.4em; outline: none; }
 .title { font-weight: 700; font-size: 16px; line-height: 1.25; }
 .text { font-family: var(--hand); font-size: 16px; line-height: 1.35; margin-top: 4px; }
+.plain .text { font-family: system-ui, sans-serif; font-size: 15px; }
 .title:empty::before, .text:empty::before { content: attr(data-hint); opacity: .55; font-weight: 400; }
 .mention { opacity: .7; }
 .mention[data-to] { opacity: 1; color: #15457f; text-decoration: underline; cursor: pointer; }
@@ -156,7 +176,8 @@ button { cursor: pointer; }
 }
 #plate h1 { margin: 0; font-size: 17px; color: var(--brass); }
 #plate p { margin: 2px 0 0; font-size: 13px; }
-#me { border: 0; background: none; padding: 0; text-decoration: underline; }
+#me, #my-hand { border: 0; background: none; padding: 0; text-decoration: underline; }
+#my-hand { margin-left: 10px; }
 #news button, #asks button { border: 0; background: none; padding: 0; text-decoration: underline; }
 #news #next-new, #asks #next-ask { padding: 2px 8px; margin-right: 8px; background: var(--string); color: #fff; text-decoration: none; }
 #corner { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px; max-width: 46vw; display: grid; gap: 8px; justify-items: end; pointer-events: none; }
@@ -202,7 +223,7 @@ nav > [aria-pressed=true] { background: var(--paper); color: var(--ink); }
 
 #knot { position: fixed; width: 250px; padding: 12px; background: var(--paper); box-shadow: 0 6px 24px #000a; display: grid; gap: 8px; }
 #knot > label { font-size: 13px; }
-#knot .check { display: flex; gap: 8px; align-items: center; }
+.check { display: flex; gap: 8px; align-items: center; }
 #knot div { display: flex; justify-content: space-between; }
 input:not([type=checkbox], [type=range]) { width: 100%; font-size: 16px; padding: 7px 9px; border: 1px solid #0007; background: #fff; border-radius: 0; }
 #knot button, dialog button { border: 1px solid var(--ink); background: var(--ink); color: var(--paper); padding: 7px 12px; }
@@ -244,6 +265,12 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 #recap textarea { width: 100%; font-size: 13px; line-height: 1.45; padding: 10px; border: 1px solid #0007; border-radius: 0; background: #fff; resize: vertical; }
 #recap #recap-size { margin: 4px 0 12px; font-size: 13px; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+#hand { width: min(520px, 94vw); }
+#hands { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 0 0 14px; }
+#hands button { padding: 8px 12px; text-align: left; background: #f6e27f; color: var(--ink); border: 1px solid #0005; }
+#hands button[aria-pressed=true] { outline: 3px solid var(--ink); outline-offset: 1px; }
+#hands b { display: block; font: 400 24px/1.35 var(--hand); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hands small { font-size: 12px; }
 #people { display: grid; gap: 8px; margin-bottom: 14px; }
 #people button { padding: 11px; text-align: left; }
 .row { display: flex; gap: 8px; margin-top: 4px; }
