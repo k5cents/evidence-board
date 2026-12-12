@@ -100,12 +100,12 @@ def stamp(v):
 
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
-             "x": coord, "y": coord, "color": color, "stamp": stamp},
+             "x": coord, "y": coord, "color": color, "stamp": stamp, "question": flag},
     "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
     "area": {"title": text(120), "x": coord, "y": coord, "w": size, "h": size, "color": color},
 }
 DEFAULTS = {  # an empty color means the author's own
-    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": ""},
+    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": "", "question": False},
     "string": {"label": "", "hunch": False, "color": ""},
     "area": {"title": "", "x": 0, "y": 0, "w": 500, "h": 350, "color": ""},
 }
@@ -305,8 +305,9 @@ class Board:
             "board": self.state["name"],
             "exported": now(),
             "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string; "
-                     "'stamp' is the players' verdict; 'areas' are the labeled parts of the board a card is in.",
-            "cards": [{"stamp": "", **c, "color": shade(c), "loose": c["id"] not in tied, "areas": holding(c)}
+                     "'stamp' is the players' verdict; 'question' marks what they still want answered; "
+                     "'areas' are the labeled parts of the board a card is in.",
+            "cards": [{"stamp": "", "question": False, **c, "color": shade(c), "loose": c["id"] not in tied, "areas": holding(c)}
                       for c in cards.values()],
             "strings": strings,
         }

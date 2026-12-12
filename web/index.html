@@ -25,6 +25,7 @@
   <p><span id="here"></span> <button id="me" type="button" title="Change your name"></button></p>
   <p id="news" hidden><button type="button" id="next-new" title="Go to the next card that changed since you last looked"></button>
     <button type="button" id="all-seen">Mark all seen</button></p>
+  <p id="asks" hidden><button type="button" id="next-ask" title="Go to the next card marked as an open question"></button></p>
 </header>
 <div id="corner">
   <p id="offline" role="status" hidden>Connection lost. Keep working; changes will send when it's back.</p>
@@ -43,7 +44,7 @@
     <button type="button" data-act="tidy" title="Line them up in rows">Tidy up</button>
     <button type="button" data-act="spread" title="Move overlapping cards apart">Spread out</button>
     <button type="button" data-act="area" title="Draw a labeled area around them">Put in an area</button>
-    <button type="button" data-act="style">Color or stamp</button>
+    <button type="button" data-act="style">Color, stamp or question</button>
     <button type="button" data-act="remove">Remove</button>
     <button type="button" data-act="clear">Clear</button>
   </div>
@@ -78,6 +79,7 @@
 <div id="colors" hidden>
   <div id="pin-colors" class="swatches" role="group"></div>
   <div id="stamps" role="group" aria-label="Stamp"></div>
+  <div id="card-acts" role="group" aria-label="Card"></div>
 </div>
 
 <div id="maker" role="group" aria-label="What's on the end of this string?" hidden>

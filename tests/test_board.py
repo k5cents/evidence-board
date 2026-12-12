@@ -127,6 +127,16 @@ class BoardTest(AioHTTPTestCase):
             with self.assertRaises(ValueError):
                 live.apply({"op": "put", "kind": "area", "id": S, "patch": {"w": bad}}, "Ann")
 
+    async def test_open_questions(self):
+        live = board.Board(self.url[3:])
+        live.apply(new(A), "Ann")
+        del live.state["cards"][A]["question"]  # a board from before questions
+        self.assertIs(live.export()["cards"][0]["question"], False)
+        live.apply({"op": "put", "kind": "card", "id": A, "patch": {"question": True}}, "Bob")
+        self.assertIs(live.export()["cards"][0]["question"], True)
+        with self.assertRaises(ValueError):
+            live.apply({"op": "put", "kind": "card", "id": A, "patch": {"question": "yes"}}, "Ann")
+
     async def test_stamps(self):
         live = board.Board(self.url[3:])
         live.apply(new(A), "Ann")

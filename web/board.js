@@ -115,7 +115,7 @@ function receive(msg) {
 function applyLocal(m) {
   if (m.op === "move") return setPlaces(m.items);
   const store = storeOf(m.kind);
-  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", author: me, ...m.patch });
+  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", question: false, author: me, ...m.patch });
   if (m.op === "put" && store.has(m.id)) Object.assign(store.get(m.id), m.patch);
   if (m.op === "del") store.delete(m.id);
 }
@@ -161,7 +161,7 @@ function inverse({ op, kind, id, patch }, before) {
   if (op === "del") return { op: "restore", kind, id };
   if (op !== "put") return { op: "del", kind, id, made: op === "new" };
   const now = storeOf(kind).get(id);
-  before ||= Object.fromEntries(Object.keys(patch).map((k) => [k, now[k] ?? ""]));
+  before ||= Object.fromEntries(Object.keys(patch).map((k) => [k, now[k] ?? (k === "question" ? false : "")])); // older cards lack some fields
   return { op, kind, id, patch: before, mine: patch };
 }
 function remember(step, run) {
@@ -279,6 +279,7 @@ function drawCard(id) {
   const [kind, t, x] = HINTS[c.type];
   const state = ["held", "picked", "chosen", "target", "dim", "found"].filter((k) => e.card.classList.contains(k));
   if (fresh.has(id)) state.push("fresh");
+  if (c.question) state.push("question");
   e.card.className = ["card", c.type, ...state].join(" ");
   e.card.dataset.stamp = e.stamp.textContent = c.stamp || "";
   const names = (writers[id] || []).filter((n) => n !== me);
@@ -297,7 +298,7 @@ function drawCard(id) {
   }
   e.by.textContent = c.author || "";
   e.pin.dataset.color = colorOf(c);
-  e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}`);
+  e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}${c.question ? ", an open question" : ""}`);
   moveCard(id);
   showEmpty();
   relight();
@@ -848,6 +849,7 @@ let following = null, steps = 1, hits = [], hit = -1, lighting = 0;
 function relight() {
   lighting ||= requestAnimationFrame(() => {
     lighting = 0;
+    countQuestions();
     const words = $("finder").hidden ? "" : $("find").value.trim().toLowerCase();
     const lit = following ? within(following, steps) : words ? search(words) : null;
     const dim = (id) => Boolean(lit) && !lit.has(id);
@@ -969,6 +971,31 @@ $("next-new").onclick = () => {
   if (next) flyToCard(next);
 };
 $("all-seen").onclick = () => [...fresh].forEach(markSeen);
+
+/* ---- open questions: cards marked as something still to find out ---- */
+let asked = null;
+const questions = () => [...cards.values()].filter((c) => c.question)
+  .sort((a, b) => ((a.created || "~") < (b.created || "~") ? -1 : 1)).map((c) => c.id);
+function countQuestions() {
+  const n = questions().length;
+  $("asks").hidden = !n;
+  $("next-ask").textContent = `${n} open question${n === 1 ? "" : "s"}`;
+}
+$("next-ask").onclick = () => {
+  const all = questions();
+  asked = all[(all.indexOf(asked) + 1) % all.length];
+  if (asked) flyToCard(asked);
+};
+function cardActions(ids) {
+  const open = ids.every((id) => cards.get(id).question);
+  const actions = [[open ? "Mark answered" : "Mark as open question", () => change("card", ids, { question: !open })]];
+  $("card-acts").replaceChildren(...actions.map(([label, act]) => {
+    const b = make("button", "");
+    b.textContent = label;
+    b.onclick = () => { closeColors(); act(); };
+    return b;
+  }));
+}
 
 /* ---- pings: "look here", in your color, gone in a few seconds ---- */
 const pings = new Set();
@@ -1213,8 +1240,11 @@ function showColors(kind, id, x, y) {
   const box = $("colors");
   $("pin-colors").setAttribute("aria-label", { card: "Pin color", string: "String color", area: "Area color" }[kind]);
   swatches($("pin-colors"), kind, ids);
-  $("stamps").hidden = kind !== "card";
-  if (kind === "card") stampButtons(ids);
+  $("stamps").hidden = $("card-acts").hidden = kind !== "card";
+  if (kind === "card") {
+    stampButtons(ids);
+    cardActions(ids);
+  }
   box.hidden = false;
   box.style.left = `${Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, x + 6))}px`;
   box.style.top = `${Math.max(8, Math.min(innerHeight - box.offsetHeight - 8, y + 6))}px`;
