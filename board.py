@@ -34,6 +34,7 @@ COLORS = ("red", "blue", "green", "yellow", "purple", "white")
 STAMPS = ("confirmed", "ruled out", "dead")
 NO_COLOR = "yellow"  # for names the board has no color for
 MAX_CARDS, MAX_STRINGS = 1000, 3000
+MAX_MOVES = 500  # cards in one message
 KEEP_BACKUPS = 60
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -118,6 +119,8 @@ class Board:
     def apply(self, msg, who):
         """Apply one edit and return the events to broadcast."""
         op, kind, id_ = msg.get("op"), msg.get("kind"), msg.get("id")
+        if op == "move":
+            return self._move(msg)
         if kind not in FIELDS:
             raise ValueError("unknown kind")
         matches(ID)(id_)
@@ -141,6 +144,22 @@ class Board:
         if op == "restore" and self.trash.get(id_, ("",))[0] == kind:
             return self._restore(id_)
         return []
+
+    def _move(self, msg):
+        """Move many things at once. Like any move, it doesn't count as a change."""
+        moves = msg.get("items")
+        if not isinstance(moves, list) or len(moves) > MAX_MOVES:
+            raise ValueError("bad move")
+        clean = []
+        for move in moves:
+            kind, id_, x, y = move
+            if kind not in FIELDS or "x" not in FIELDS[kind]:
+                raise ValueError("bad move")
+            clean.append([kind, matches(ID)(id_), coord(x), coord(y)])
+        clean = [m for m in clean if m[1] in self.items(m[0])]
+        for kind, id_, x, y in clean:
+            self.items(kind)[id_].update(x=x, y=y)
+        return [{"ev": "move", "items": clean}] if clean else []
 
     def _clean(self, kind, msg):
         patch = msg.get("patch")
@@ -193,7 +212,7 @@ class Board:
                 del strings[s["id"]]
                 events.append({"ev": "del", "kind": "string", "id": s["id"]})
         self.trash[id_] = (kind, item, cut)
-        while len(self.trash) > 300:
+        while len(self.trash) > 2 * MAX_CARDS:
             del self.trash[next(iter(self.trash))]
         return events
 
@@ -423,7 +442,7 @@ async def live(request):
             if events:
                 board.save_soon()
             # Echoing a drag to the person dragging makes the card jump back.
-            moving = msg.get("op") == "put" and set(msg["patch"]) <= {"x", "y"}
+            moving = msg.get("op") == "move" or (msg.get("op") == "put" and set(msg["patch"]) <= {"x", "y"})
             for event in events:
                 await board.send(event, skip=ws if moving else None)
     finally:

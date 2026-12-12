@@ -42,6 +42,7 @@ button { cursor: pointer; }
 }
 .card.held { cursor: grabbing; box-shadow: 0 2px 2px #0004, 8px 16px 22px #0007; z-index: 5; }
 .card.picked, .card:focus-within { z-index: 4; transform: none; }
+.card.chosen { outline: 3px solid #fff; outline-offset: 3px; }
 .card.target { outline: 3px solid var(--string); outline-offset: 3px; }
 .card.note { background: #f6e27f; }
 .card.person { background: #fbfaf5; }
@@ -80,6 +81,8 @@ button { cursor: pointer; }
   position: absolute; top: 100%; left: -5px; margin-top: 5px; padding: 2px 8px; max-width: 210px;
   background: var(--iron); color: var(--paper); border-left: 8px solid var(--c); font-size: 12px;
 }
+
+.frame { position: absolute; z-index: 5; border: 2px dashed #fff; background: #ffffff24; pointer-events: none; }
 
 /* string */
 #lines path { fill: none; }
@@ -137,12 +140,12 @@ button { cursor: pointer; }
 #corner { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px; max-width: 46vw; display: grid; gap: 8px; justify-items: end; pointer-events: none; }
 #corner > * { pointer-events: auto; }
 #offline { margin: 0; padding: 8px 12px; background: var(--string); color: #fff; font-size: 13px; }
-#finder, #trail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; background: var(--iron); color: var(--paper); border: 1px solid var(--brass); font-size: 13px; }
+#finder, #trail, #group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; background: var(--iron); color: var(--paper); border: 1px solid var(--brass); font-size: 13px; }
 #finder #find { width: 210px; color: var(--ink); }
 #count { min-width: 4.5em; }
-#trail b { color: var(--brass); overflow-wrap: anywhere; }
+#trail b, #group b { color: var(--brass); overflow-wrap: anywhere; }
 #trail label { display: flex; gap: 6px; align-items: center; }
-#finder button, #trail button { border: 0; background: none; padding: 4px 0; text-decoration: underline; }
+#finder button, #trail button, #group button { border: 0; background: none; padding: 4px 0; text-decoration: underline; }
 nav { position: fixed; display: flex; bottom: max(14px, env(safe-area-inset-bottom)); background: var(--iron); border: 1px solid var(--brass); }
 nav > * { border: 0; background: none; color: var(--paper); padding: 10px 13px; text-decoration: none; min-height: 44px; display: flex; align-items: center; }
 nav > * + * { border-left: 1px solid #ffffff26; }

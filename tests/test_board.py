@@ -88,6 +88,25 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(live.apply(back, "Bob"), [])
         self.assertEqual(list(live.state["strings"]), ["tttttttt"])
 
+    async def test_moving_a_group(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        for id_ in (A, B):
+            await ann.send_json(new(id_))
+            await self.until(bob, "put")
+        before = self.app[board.BOARDS][self.url[3:]].state["cards"][A]["updated_by"]
+        moves = [["card", A, 10, 20], ["card", B, -5, 3.6], ["card", "gonegone", 1, 1]]
+        await bob.send_json({"op": "move", "items": moves})
+        got = await self.until(ann, "move")
+        self.assertEqual(got["items"], [["card", A, 10, 20], ["card", B, -5, 4]])
+        self.assertEqual(before, (await self.export())["cards"][0]["updated_by"])
+        # One bad move refuses the lot.
+        for bad in ([["card", A, 1, 1], ["card", B, "1", 1]], [["string", S, 1, 1]], [["card", A]], "x", None,
+                    [["card", A, 1, 1]] * (board.MAX_MOVES + 1)):
+            await bob.send_json({"op": "move", "items": bad})
+            await self.until(bob, "error")
+        self.assertEqual((await self.export())["cards"][0]["x"], 10)
+
     async def test_stamps(self):
         live = board.Board(self.url[3:])
         live.apply(new(A), "Ann")
