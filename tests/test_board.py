@@ -73,15 +73,14 @@ class BoardTest(AioHTTPTestCase):
     async def test_bad_edits_are_refused(self):
         ann, _ = await self.join("Ann")
         for m in (new("../x"), new(A, type="bomb"), new(A, x="1"), new(A, x=float("nan")),
-                  new(A, img="../../etc"), {"op": "new", "kind": "card", "id": A}, [], "x"):
+                  {"op": "new", "kind": "card", "id": A}, [], "x"):
             await ann.send_json(m)
             await self.until(ann, "error")
         self.assertEqual((await self.export())["cards"], [])
 
     async def test_unknown_keys_and_files(self):
-        for path in ("/b/nope", "/b/" + "x" * 22, "/b/..%2F..%2Fetc", self.url + "/img/x.jpg"):
+        for path in ("/b/nope", "/b/" + "x" * 22, "/b/..%2F..%2Fetc", self.url + "/img"):
             self.assertEqual((await self.client.get(path)).status, 404, path)
-        self.assertEqual((await self.client.post(self.url + "/img", data=b"<svg>")).status, 415)
 
     async def test_saved_to_disk(self):
         ann, _ = await self.join("Ann")
@@ -98,9 +97,8 @@ class BoardTest(AioHTTPTestCase):
         page = await self.client.get(self.url)
         self.assertEqual(page.status, 401)
         self.assertNotIn("Case", await page.text())
-        for path in ("/export.json", "/live", "/img/" + "0" * 32 + ".jpg"):
+        for path in ("/export.json", "/live"):
             self.assertEqual((await self.client.get(self.url + path)).status, 401, path)
-        self.assertEqual((await self.client.post(self.url + "/img", data=b"x")).status, 401)
 
         bad = await self.client.post(self.url + "/unlock", data={"password": "wrong"})
         self.assertEqual(bad.status, 401)

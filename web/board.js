@@ -85,7 +85,7 @@ function receive(msg) {
 }
 function applyLocal(m) {
   const store = m.kind === "card" ? cards : strings;
-  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", img: "", label: "", hunch: false, color: "", author: me, ...m.patch });
+  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", author: me, ...m.patch });
   if (m.op === "put" && store.has(m.id)) Object.assign(store.get(m.id), m.patch);
   if (m.op === "del") store.delete(m.id);
 }
@@ -109,9 +109,7 @@ function buildCard(id) {
   card.dataset.id = id;
   const h = [...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
   card.style.setProperty("--tilt", `${(h % 50) / 10 - 2.5}deg`);
-  const e = { card, kind: make("span", "kind", card), photo: make("img", "photo", card) };
-  e.photo.alt = "";
-  e.photo.onload = () => drawStringsOf(id);
+  const e = { card, kind: make("span", "kind", card) };
   for (const f of ["title", "text"]) {
     const box = (e[f] = make("div", f, card));
     box.tabIndex = 0;
@@ -121,11 +119,7 @@ function buildCard(id) {
   }
   const foot = make("div", "foot", card);
   e.by = make("span", "by", foot);
-  e.add = make("button", "", foot);
-  e.add.dataset.act = "photo";
-  e.add.textContent = "Photo";
-  e.del = make("button", "", foot);
-  e.del.dataset.act = "del";
+  e.del = make("button", "remove", foot);
   e.del.textContent = "Remove";
   e.pin = make("button", "pin", $("pins"));
   e.pin.dataset.id = id;
@@ -147,9 +141,6 @@ function drawCard(id) {
   for (const f of ["title", "text"]) {
     if (!e[f].classList.contains("editing") && e[f].textContent !== c[f]) e[f].textContent = c[f];
   }
-  e.photo.hidden = !c.img;
-  const src = c.img ? `${base}/img/${c.img}` : "";
-  if (src && e.photo.getAttribute("src") !== src) e.photo.src = src;
   e.by.textContent = c.author || "";
   e.pin.dataset.color = colorOf(c);
   e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}`);
@@ -411,22 +402,17 @@ $("view").addEventListener("dblclick", (e) => {
   addCard("note", p.x - 100, p.y - 20);
 });
 $("view").addEventListener("click", (e) => {
-  const act = e.target.closest("[data-act]");
+  const remove = e.target.closest(".remove");
   const string = e.target.closest("[data-string]");
   if (string) return showKnot(string.dataset.string, e);
   // Pointer taps on a pin are handled above; detail 0 means the keyboard did it.
   const pin = e.target.closest(".pin");
   if (pin && e.detail === 0) return tying ? join(tying, pin.dataset.id) : tie(pin.dataset.id);
-  if (!act) return;
-  const id = act.closest(".card").dataset.id;
-  if (act.dataset.act === "del") {
-    const title = cards.get(id).title || "Card";
-    edit("del", "card", id);
-    toast(`${title} removed.`, () => send({ op: "restore", kind: "card", id }));
-  } else {
-    $("file").dataset.id = id;
-    $("file").click();
-  }
+  if (!remove) return;
+  const id = remove.closest(".card").dataset.id;
+  const title = cards.get(id).title || "Card";
+  edit("del", "card", id);
+  toast(`${title} removed.`, () => send({ op: "restore", kind: "card", id }));
 });
 function pick(id) {
   if (picked) els.get(picked)?.card.classList.remove("picked");
@@ -498,31 +484,6 @@ $("add").addEventListener("click", (e) => {
   }
   addCard(type, p.x - 100, p.y);
 });
-
-/* ---- photos are shrunk here before upload ---- */
-$("file").onchange = async () => {
-  const file = $("file").files[0], id = $("file").dataset.id;
-  $("file").value = "";
-  if (!file) return;
-  try {
-    const bmp = await createImageBitmap(file);
-    const k = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
-    const cv = document.createElement("canvas");
-    cv.width = Math.max(1, Math.round(bmp.width * k));
-    cv.height = Math.max(1, Math.round(bmp.height * k));
-    const cx = cv.getContext("2d");
-    cx.fillStyle = "#fff";
-    cx.fillRect(0, 0, cv.width, cv.height);
-    cx.drawImage(bmp, 0, 0, cv.width, cv.height);
-    const blob = await new Promise((r) => cv.toBlob(r, "image/jpeg", 0.85));
-    const res = await fetch(`${base}/img`, { method: "POST", body: blob });
-    if (!res.ok) throw new Error(await res.text());
-    const { img } = await res.json();
-    if (cards.has(id)) edit("put", "card", id, { img });
-  } catch {
-    toast("That photo didn't upload. Try a JPEG or PNG.");
-  }
-};
 
 /* ---- colors ---- */
 function swatches(box, kind, id) {

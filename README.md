@@ -1,6 +1,6 @@
 # evidence-board
 
-A shared corkboard for a tabletop group: cards, photos and colored string, live for everyone with the link. There are no accounts. The link opens the board, and a board can also have one shared password.
+A shared corkboard for a tabletop group: cards and colored string, live for everyone with the link. There are no accounts. The link opens the board, and a board can also have one shared password.
 
 The server is one Python file using aiohttp, the page is plain JavaScript, and each board is a JSON file.
 
@@ -52,7 +52,7 @@ Run these with `docker compose exec evidence-board` in front. With more than one
 - **`python board.py password`** sets, changes or (if left empty) removes the password. It applies at once. Devices are remembered for 180 days, and changing the password signs them out on their next page load. Restart the container to cut off pages already open. Ten wrong tries from one address means a ten-minute wait.
 - **`python board.py export`** prints the same JSON as the button, without needing the password.
 
-Everything is in `data/`: `<key>.json` is the board, `<key>.lock` its hashed password, and `img/<key>/` its photos. `backups/` keeps a copy from the start of each active day, up to 60. To replace a leaked link, stop the server, rename those three to a new key, and start it again.
+Everything is in `data/`: `<key>.json` is the board and `<key>.lock` its hashed password. `backups/` keeps a copy from the start of each active day, up to 60. To replace a leaked link, stop the server, rename both to a new key, and start it again.
 
 ## Tests
 

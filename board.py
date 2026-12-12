@@ -29,16 +29,14 @@ DATA = Path(os.environ.get("BOARD_DATA", "data"))
 WEB = Path(__file__).parent / "web"
 KEY = re.compile(r"[A-Za-z0-9_-]{16,40}")
 ID = re.compile(r"[a-z0-9]{6,24}")
-IMG = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp)")
 TYPES = ("note", "person", "place", "clue", "theory")
 COLORS = ("red", "blue", "green", "yellow", "purple", "white")
 NO_COLOR = "yellow"  # for names the board has no color for
-MAX_CARDS, MAX_STRINGS, MAX_IMAGES = 1000, 3000, 400
-MAX_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_CARDS, MAX_STRINGS = 1000, 3000
 KEEP_BACKUPS = 60
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 )
 
 
@@ -86,17 +84,13 @@ def color(v):
     return v
 
 
-def image(v):
-    return v if v == "" else matches(IMG)(v)
-
-
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
-             "x": coord, "y": coord, "img": image, "color": color},
+             "x": coord, "y": coord, "color": color},
     "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
 }
 DEFAULTS = {  # an empty color means the author's own
-    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "img": "", "color": ""},
+    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": ""},
     "string": {"label": "", "hunch": False, "color": ""},
 }
 
@@ -360,38 +354,6 @@ async def export(request):
         "Content-Disposition": f'attachment; filename="evidence-board-{now()[:10]}.json"'})
 
 
-def sniff(b):
-    if b[:3] == b"\xff\xd8\xff":
-        return "jpg"
-    if b[:8] == b"\x89PNG\r\n\x1a\n":
-        return "png"
-    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
-        return "webp"
-    raise web.HTTPUnsupportedMediaType(text="Use a JPEG, PNG or WebP picture.")
-
-
-async def upload(request):
-    board = find(request)
-    body = await request.read()
-    name = f"{hashlib.sha256(body).hexdigest()[:32]}.{sniff(body)}"
-    folder = DATA / "img" / board.key
-    folder.mkdir(parents=True, exist_ok=True)
-    if not (folder / name).exists():
-        if sum(1 for _ in folder.iterdir()) >= MAX_IMAGES:
-            raise web.HTTPInsufficientStorage(text="This board has too many pictures.")
-        (folder / name).write_bytes(body)
-    return web.json_response({"img": name})
-
-
-async def picture(request):
-    board = find(request)
-    name = request.match_info["name"]
-    path = DATA / "img" / board.key / name
-    if not IMG.fullmatch(name) or not path.is_file():
-        raise web.HTTPNotFound()
-    return web.FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
-
-
 async def live(request):
     board = find(request)
     if len(board.clients) >= 40:
@@ -457,7 +419,7 @@ async def front(request):
 
 def make_app():
     DATA.mkdir(parents=True, exist_ok=True)
-    app = web.Application(client_max_size=MAX_IMAGE_BYTES)
+    app = web.Application(client_max_size=16 * 1024)  # only the password form posts
     app[BOARDS] = {}
     app[MISSES] = {}
     app.on_response_prepare.append(harden)
@@ -471,8 +433,6 @@ def make_app():
         web.post("/b/{key}/unlock", unlock),
         web.get("/b/{key}/live", live),
         web.get("/b/{key}/export.json", export),
-        web.post("/b/{key}/img", upload),
-        web.get("/b/{key}/img/{name}", picture),
     ])
     return app
 
