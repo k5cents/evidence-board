@@ -35,8 +35,8 @@
     <button type="button" id="close-finder">Close</button>
   </div>
   <div id="trail" hidden>
-    <span>Following <b id="trail-name"></b></span>
-    <label><input type="checkbox" id="further"> One step further</label>
+    <span><span id="trail-what">Following</span> <b id="trail-name"></b></span>
+    <label id="trail-far"><input type="checkbox" id="further"> One step further</label>
     <button type="button" id="stop">Stop</button>
   </div>
   <div id="group" role="group" aria-label="Selected cards" hidden>
@@ -44,6 +44,7 @@
     <button type="button" data-act="tidy" title="Line them up in rows">Tidy up</button>
     <button type="button" data-act="spread" title="Move overlapping cards apart">Spread out</button>
     <button type="button" data-act="area" title="Draw a labeled area around them">Put in an area</button>
+    <button type="button" data-act="connect" title="Show the string between them">How are they connected?</button>
     <button type="button" data-act="style">Color, stamp or question</button>
     <button type="button" data-act="remove">Remove</button>
     <button type="button" data-act="clear">Clear</button>
@@ -89,6 +90,8 @@
   <button type="button" data-type="clue">Clue</button>
   <button type="button" data-type="theory">Theory</button>
 </div>
+
+<div id="mentions" role="listbox" aria-label="Cards to mention" hidden></div>
 
 <div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
 

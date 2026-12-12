@@ -69,6 +69,8 @@ button { cursor: pointer; }
 .title { font-weight: 700; font-size: 16px; line-height: 1.25; }
 .text { font-family: var(--hand); font-size: 16px; line-height: 1.35; margin-top: 4px; }
 .title:empty::before, .text:empty::before { content: attr(data-hint); opacity: .55; font-weight: 400; }
+.mention { opacity: .7; }
+.mention[data-to] { opacity: 1; color: #15457f; text-decoration: underline; cursor: pointer; }
 .editing { user-select: text; -webkit-user-select: text; box-shadow: 0 2px 0 var(--ink); }
 .foot { display: flex; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; min-height: 26px; }
 .by { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
@@ -164,6 +166,7 @@ button { cursor: pointer; }
 #finder #find { width: 210px; color: var(--ink); }
 #count { min-width: 4.5em; }
 #trail b, #group b { color: var(--brass); overflow-wrap: anywhere; }
+#trail { max-width: 560px; }
 #trail label { display: flex; gap: 6px; align-items: center; }
 #finder button, #trail button, #group button { border: 0; background: none; padding: 4px 0; text-decoration: underline; }
 nav { position: fixed; display: flex; bottom: max(14px, env(safe-area-inset-bottom)); background: var(--iron); border: 1px solid var(--brass); }
@@ -198,6 +201,9 @@ input:not([type=checkbox]) { width: 100%; font-size: 16px; padding: 7px 9px; bor
 #asks #next-ask { background: #1d5fb0; }
 #card-acts { display: flex; gap: 6px; margin-top: 10px; }
 #card-acts button { border: 1px solid var(--ink); background: none; padding: 4px 9px; font-size: 13px; }
+#mentions { position: fixed; display: grid; min-width: 160px; max-width: 320px; background: var(--paper); box-shadow: 0 6px 24px #000a; }
+#mentions button { border: 0; background: none; padding: 6px 12px; text-align: left; overflow-wrap: anywhere; }
+#mentions .on, #mentions button:hover { background: var(--ink); color: var(--paper); }
 #maker { display: flex; gap: 6px; }
 #maker button { border: 1px solid var(--ink); background: none; padding: 6px 10px; }
 #maker button:hover { background: #0000001a; }

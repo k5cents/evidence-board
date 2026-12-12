@@ -86,6 +86,7 @@ function receive(msg) {
     queue = [];
     writingOn = "";
     reportWriting();
+    goToLink();
   } else if (msg.ev === "put") {
     const store = storeOf(msg.kind);
     const item = msg.item;
@@ -293,9 +294,10 @@ function drawCard(id) {
   e.text.setAttribute("aria-label", x);
   for (const f of ["title", "text"]) {
     if (!e[f].classList.contains("editing")) {
-      if (e[f].textContent !== c[f]) e[f].textContent = c[f];
+      if (e[f].raw !== c[f]) paint(e[f], c[f]);
     } else if (c.updated_by !== me) takeIn(e[f], c[f]);
   }
+  linkUp();
   e.by.textContent = c.author || "";
   e.pin.dataset.color = colorOf(c);
   e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}${c.question ? ", an open question" : ""}`);
@@ -360,6 +362,7 @@ function dropCard(id) {
   stringsOf(id).forEach((s) => dropString(s.id));
   if (fresh.delete(id)) showFresh();
   if (following === id) follow(null);
+  linkUp();
   if (tying === id) tie(null);
   if (picked === id) picked = null;
   if (group.delete(id)) choose([...group]);
@@ -695,6 +698,8 @@ function endDrag(e) {
     }
     pick(d.mode === "card" ? d.id : null);
     if (d.mode === "pan") follow(null);
+    const to = d.target.closest(".mention")?.dataset.to;
+    if (cards.has(to)) return flyToCard(to);
     const field = d.target.closest("[data-field]");
     if (field) startEditing(field);
   }
@@ -764,6 +769,7 @@ function choose(ids) {
   });
   $("group").hidden = !group.size;
   $("group-size").textContent = `${group.size} cards`;
+  $("group").querySelector("[data-act=connect]").hidden = group.size !== 2;
   if (picked) markSeen(picked);
 }
 $("group").onclick = ({ target }) => {
@@ -775,6 +781,7 @@ $("group").onclick = ({ target }) => {
     const b = around(ids.map(boxOf));
     addArea({ l: b.l - 40, t: b.t - 30, r: b.r + 40, b: b.b + 40 });
   }
+  if (act === "connect") showLink(...ids);
   if (act === "style") showColors("card", ids[0], at.left, at.bottom);
   if (act === "remove") removeCards(ids);
   if (act === "clear") choose([]);
@@ -845,18 +852,19 @@ function closeMaker() {
 }
 
 /* ---- search and follow: both dim whatever is beside the point ---- */
-let following = null, steps = 1, hits = [], hit = -1, lighting = 0;
+let following = null, linking = null, steps = 1, hits = [], hit = -1, lighting = 0;
 function relight() {
   lighting ||= requestAnimationFrame(() => {
     lighting = 0;
     countQuestions();
     const words = $("finder").hidden ? "" : $("find").value.trim().toLowerCase();
-    const lit = following ? within(following, steps) : words ? search(words) : null;
+    if (linking) showChain();
+    const lit = linking ? new Set(chain(...linking)) : following ? within(following, steps) : words ? search(words) : null;
     const dim = (id) => Boolean(lit) && !lit.has(id);
     els.forEach((e, id) => {
       e.card.classList.toggle("dim", dim(id));
       e.pin.classList.toggle("dim", dim(id));
-      e.card.classList.toggle("found", !following && id === hits[hit]);
+      e.card.classList.toggle("found", !following && !linking && id === hits[hit]);
     });
     knots.forEach((e, id) => {
       const s = strings.get(id), off = dim(s.from) || dim(s.to);
@@ -872,10 +880,54 @@ function within(id, far) {
   }
   return lit;
 }
+/* The shortest run of cards tied from a to b, or null. */
+function chain(a, b) {
+  const ties = new Map();
+  for (const { from, to } of strings.values()) {
+    for (const [x, y] of [[from, to], [to, from]]) ties.has(x) ? ties.get(x).push(y) : ties.set(x, [y]);
+  }
+  const cameFrom = new Map([[a, null]]);
+  for (const id of cameFrom.keys()) { // grows as it goes, nearest first
+    if (id === b) {
+      const path = [];
+      for (let at = b; at; at = cameFrom.get(at)) path.unshift(at);
+      return path;
+    }
+    for (const next of ties.get(id) || []) if (!cameFrom.has(next)) cameFrom.set(next, id);
+  }
+  return null;
+}
+function showLink(a, b) {
+  const path = chain(a, b);
+  if (!path) return toast("Nothing ties those two together yet.");
+  follow(null);
+  closeFinder();
+  choose([]);
+  linking = [a, b];
+  showChain();
+  land();
+  fit(path.map(boxOf));
+  relight();
+}
+/* Redone on every change, since someone may tie a shorter way or cut this one. */
+function showChain() {
+  const path = cards.has(linking[0]) && cards.has(linking[1]) && chain(...linking);
+  if (!path) {
+    follow(null);
+    return toast("That connection was cut.");
+  }
+  $("trail").hidden = false;
+  $("trail-what").textContent = path.length === 2 ? "Tied directly:" : `${path.length - 1} strings apart:`;
+  $("trail-name").textContent = path.map((id) => nameOf(cards.get(id))).join(" → ");
+  $("trail-far").hidden = true;
+}
 function follow(id) {
   if (id) closeFinder();
+  linking = null;
   following = id;
   $("trail").hidden = !id;
+  $("trail-far").hidden = false;
+  $("trail-what").textContent = "Following";
   if (id) {
     $("trail-name").textContent = cards.get(id).title || HINTS[cards.get(id).type][0];
     $("further").checked = steps === 2;
@@ -989,6 +1041,10 @@ $("next-ask").onclick = () => {
 function cardActions(ids) {
   const open = ids.every((id) => cards.get(id).question);
   const actions = [[open ? "Mark answered" : "Mark as open question", () => change("card", ids, { question: !open })]];
+  if (ids.length === 1) {
+    const link = `${location.origin}${base}#card=${ids[0]}`;
+    actions.push(["Copy link", () => copyText(link, "Link copied. It opens the board at this card.")]);
+  }
   $("card-acts").replaceChildren(...actions.map(([label, act]) => {
     const b = make("button", "");
     b.textContent = label;
@@ -1038,6 +1094,111 @@ function placePings() {
 }
 addEventListener("resize", placePings);
 
+/* ---- mentions: [[a card's title]] in a card's text links to it ---- */
+const MENTION = /\[\[([^[\]\n]{1,120})\]\]/g;
+const plain = (title) => title.trim().toLowerCase();
+/* The box's own words. Mentions become links in linkUp, once every title is known. */
+function paint(box, value) {
+  box.raw = value;
+  box.links = "";
+  box.textContent = value;
+}
+let linkingUp = 0;
+function linkUp() {
+  linkingUp ||= requestAnimationFrame(() => {
+    linkingUp = 0;
+    const named = new Map();
+    cards.forEach((c) => c.title && !named.has(plain(c.title)) && named.set(plain(c.title), c.id));
+    cards.forEach((c, id) => {
+      const box = els.get(id)?.text;
+      if (!c.text.includes("[[") || !box || box.classList.contains("editing")) return;
+      const parts = c.text.split(MENTION); // odd ones are titles
+      const links = `to ${parts.filter((_, i) => i % 2).map((t) => named.get(plain(t)) || "")}`;
+      if (parts.length < 2 || box.links === links) return;
+      box.links = links;
+      box.replaceChildren(...parts.map((t, i) => {
+        if (i % 2 === 0) return t;
+        const link = make("span", "mention");
+        const to = named.get(plain(t));
+        link.textContent = t;
+        if (to) link.dataset.to = to;
+        link.title = to ? "Go to this card" : "No card has this title";
+        return link;
+      }));
+    });
+  });
+}
+/* A new title is carried into the cards that mention the old one, as part of the same undo. */
+function renameMentions(id, old, title, run) {
+  const taken = [...cards.values()].some((c) => c.id !== id && plain(c.title) === plain(old));
+  if (!old.trim() || !title.trim() || /[[\]\n]/.test(title) || plain(old) === plain(title) || taken) return;
+  const entry = done.at(-1)?.run === run ? done.at(-1) : null;
+  gathering = [];
+  cards.forEach((c) => {
+    const text = c.text.replace(MENTION, (all, t) => (plain(t) === plain(old) ? `[[${title.trim()}]]` : all));
+    if (text !== c.text && text.length <= 4000) edit("put", "card", c.id, { text });
+  });
+  if (entry) entry.push(...gathering);
+  else if (gathering.length) done.push(gathering);
+  gathering = null;
+}
+/* After "[[", offer titles that fit what's typed so far. */
+let offered = null;
+function offerMentions(box) {
+  const at = getSelection(), node = at.anchorNode;
+  const typed = node?.nodeType === 3 && box.contains(node) && node.data.slice(0, at.anchorOffset).match(/\[\[([^[\]\n]*)$/);
+  if (!typed) return closeMentions();
+  const words = plain(typed[1]), own = ownerOf(box);
+  const titles = [...new Set([...cards.values()].filter((c) => c.id !== own && !/[[\]\n]/.test(c.title)).map((c) => c.title.trim()))]
+    .filter((t) => t && plain(t).includes(words))
+    .sort((a, b) => plain(b).startsWith(words) - plain(a).startsWith(words) || a.localeCompare(b)).slice(0, 6);
+  if (!titles.length) return closeMentions();
+  offered = { box, at: 0 };
+  $("mentions").replaceChildren(...titles.map((t) => {
+    const b = make("button", "");
+    b.textContent = t;
+    b.tabIndex = -1;
+    return b;
+  }));
+  markOffer(0);
+  const spot = at.getRangeAt(0).getBoundingClientRect();
+  $("mentions").hidden = false;
+  $("mentions").style.left = `${Math.max(8, Math.min(innerWidth - $("mentions").offsetWidth - 8, spot.left))}px`;
+  $("mentions").style.top = `${Math.max(8, Math.min(innerHeight - $("mentions").offsetHeight - 8, spot.bottom + 6))}px`;
+}
+function markOffer(i) {
+  const all = [...$("mentions").children];
+  offered.at = (i + all.length) % all.length;
+  all.forEach((b, n) => b.classList.toggle("on", n === offered.at));
+}
+function closeMentions() {
+  offered = null;
+  $("mentions").hidden = true;
+}
+function takeMention(title) {
+  const at = getSelection(), node = at.anchorNode, here = at.anchorOffset;
+  const start = node.data.lastIndexOf("[[", here - 1) + 2;
+  closeMentions();
+  at.setBaseAndExtent(node, start, node, here + (node.data.startsWith("]]", here) ? 2 : 0));
+  document.execCommand("insertText", false, `${title}]]`); // keeps the browser's own undo
+}
+$("mentions").addEventListener("pointerdown", (e) => {
+  e.preventDefault(); // stay in the card
+  if (offered && e.target.closest("button")) takeMention(e.target.textContent);
+});
+$("mentions").addEventListener("mousedown", (e) => e.preventDefault());
+/* Runs before the card's own keys, so Enter picks a title and Escape only closes the list. */
+$("cards").addEventListener("keydown", (e) => {
+  if (!offered || e.isComposing) return;
+  const key = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (key) markOffer(offered.at + key);
+  else if (e.key === "Enter" || e.key === "Tab") takeMention($("mentions").children[offered.at].textContent);
+  else if (e.key === "Escape") closeMentions();
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
 /* ---- writing on cards ---- */
 let typing = null, writers = {}, writingOn = "";
 const ownerOf = (box) => box?.closest(".card, .area")?.dataset.id;
@@ -1060,7 +1221,8 @@ function takeIn(box, value) {
 }
 function startEditing(box) {
   if (box.classList.contains("editing")) return;
-  box.saved = read(box);
+  if (box.links) paint(box, box.raw); // brackets and all
+  box.saved = box.first = read(box);
   box.run = newId();
   box.classList.add("editing");
   reportWriting();
@@ -1087,16 +1249,21 @@ $("world").addEventListener("focusin", (e) => e.target.dataset.field && startEdi
 $("world").addEventListener("input", (e) => {
   clearTimeout(typing);
   typing = setTimeout(saveField, 500, e.target);
+  if (e.target.dataset.field === "text") offerMentions(e.target);
 });
 $("world").addEventListener("focusout", (e) => {
   const box = e.target;
   if (!box.dataset.field) return;
   saveField(box);
+  closeMentions();
   box.classList.remove("editing");
   reportWriting();
   box.contentEditable = "false";
   const c = cards.get(ownerOf(box)) || areas.get(ownerOf(box));
-  if (c) box.textContent = c[box.dataset.field];
+  if (!c) return;
+  paint(box, c[box.dataset.field]);
+  if (box.dataset.field === "title" && cards.has(c.id)) renameMentions(c.id, box.first, c.title, box.run);
+  linkUp();
 });
 $("world").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.dataset.field === "title") {
@@ -1299,6 +1466,28 @@ $("cut").onclick = () => {
   const entry = edit("del", "string", openKnot);
   toast("String cut.", () => reverse(entry, done, undone));
 };
+
+/* ---- links to a card: the part after # never leaves the browser ---- */
+function goToLink() {
+  const id = location.hash.match(/^#card=([a-z0-9]+)$/)?.[1];
+  if (!id || !seen) return;
+  history.replaceState(null, "", base);
+  cards.has(id) ? flyToCard(id) : toast("That card isn't on the board any more.");
+}
+addEventListener("hashchange", goToLink);
+async function copyText(text, said) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch { // plain http, or no permission
+    const box = make("textarea", "", document.querySelector("dialog[open]") || document.body);
+    box.value = text;
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    if (!ok) return toast("Your browser wouldn't copy that.");
+  }
+  toast(said);
+}
 
 /* ---- names and messages ---- */
 let toastTimer;

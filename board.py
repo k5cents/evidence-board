@@ -507,7 +507,7 @@ def make_app():
     app.add_routes([
         web.get("/", front),
         web.get("/healthz", healthz),
-        web.get(r"/static/{name:(?:board\.js|board\.css)}", asset),
+        web.get(r"/static/{name:(?:board\.js|board\.css|unlock\.js)}", asset),
         web.get("/b/{key}", page),
         web.get("/b/{key}/unlock", back),
         web.post("/b/{key}/unlock", unlock),

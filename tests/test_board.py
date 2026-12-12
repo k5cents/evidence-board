@@ -188,6 +188,7 @@ class BoardTest(AioHTTPTestCase):
         board.set_password(key, "correct horse")
         page = await self.client.get(self.url)
         self.assertEqual(page.status, 401)
+        self.assertEqual((await self.client.get("/static/unlock.js")).status, 200)
         self.assertNotIn("Case", await page.text())
         for path in ("/export.json", "/live"):
             self.assertEqual((await self.client.get(self.url + path)).status, 401, path)
