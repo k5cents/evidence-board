@@ -10,20 +10,26 @@ const HINTS = {
 };
 const cards = new Map();   // id -> card data
 const strings = new Map(); // id -> string data
+const areas = new Map();   // id -> area data
 const els = new Map();     // card id -> its elements
 const knots = new Map();   // string id -> its elements
+const plots = new Map();   // area id -> its elements
 const cam = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 const COLORS = ["red", "blue", "green", "yellow", "purple", "white"];
 const STAMPS = ["confirmed", "ruled out", "dead"];
 const nameKey = `board-name:${base}`;
 let playerColors = {};
 let me = localStorage.getItem(nameKey) || "";
-let picked = null, tying = null, openKnot = null, seen = false;
+let past = null; // while rewinding: the live board, kept up to date out of sight
+let picked = null, group = new Set(), tying = null, openKnot = null, seen = false;
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
 const colorFor = (name) => playerColors[name] || "yellow";
 const colorOf = (item) => item.color || colorFor(item.author);
-const storeOf = (kind) => (kind === "card" ? cards : strings);
+const storeOf = (kind) => ({ card: cards, string: strings, area: areas })[kind];
+const draw = (kind, id) => ({ card: drawCard, string: drawString, area: drawArea })[kind](id);
+const drop = (kind, id) => ({ card: dropCard, string: dropString, area: dropArea })[kind](id);
+const nameOf = (c) => c.title || c.text?.split("\n")[0].slice(0, 60) || `Blank ${c.type}`;
 const make = (tag, cls, parent) => {
   const e = document.createElement(tag);
   e.className = cls;
@@ -54,12 +60,16 @@ function signal(msg) {
   if (ws?.readyState === 1 && seen) ws.send(JSON.stringify(msg));
 }
 function receive(msg) {
+  if (past && ["put", "move", "del"].includes(msg.ev)) return keepUp(msg);
   if (msg.ev === "state") {
+    leavePast();
     const waiting = queue;
     cards.clear();
     strings.clear();
+    areas.clear();
     Object.values(msg.cards).forEach((c) => cards.set(c.id, c));
     Object.values(msg.strings).forEach((s) => strings.set(s.id, s));
+    Object.values(msg.areas || {}).forEach((a) => areas.set(a.id, a));
     waiting.forEach(applyLocal);
     $("name").textContent = document.title = msg.name;
     playerColors = msg.colors || {};
@@ -72,27 +82,34 @@ function receive(msg) {
     retry = 500;
     $("offline").hidden = true;
     if (me) ws.send(JSON.stringify({ op: "who", name: me }));
-    waiting.forEach((m) => ws.send(JSON.stringify(m)));
+    waiting.forEach((m) => {
+      ws.send(JSON.stringify(m));
+      if (m.op === "move") noteMoves(m.items);
+    });
     queue = [];
     writingOn = "";
     reportWriting();
+    goToLink();
   } else if (msg.ev === "put") {
     const store = storeOf(msg.kind);
     const item = msg.item;
-    if (msg.kind === "card" && drag?.id === item.id && drag.moved) {
-      item.x = cards.get(item.id).x;
-      item.y = cards.get(item.id).y;
+    if (dragging(msg.kind, item.id) || (store.has(item.id) && Date.now() - (lastMoved.get(item.id) || 0) < 3000)) {
+      item.x = store.get(item.id).x;
+      item.y = store.get(item.id).y;
     }
     if (msg.kind === "card") noteChange(item, store.get(item.id));
     store.set(item.id, item);
-    msg.kind === "card" ? drawCard(item.id) : drawString(item.id);
+    draw(msg.kind, item.id);
+  } else if (msg.ev === "move") {
+    place(msg.items.filter(([kind, id]) => !dragging(kind, id)));
   } else if (msg.ev === "del") {
-    msg.kind === "card" ? dropCard(msg.id) : dropString(msg.id);
+    drop(msg.kind, msg.id);
   } else if (msg.ev === "here") {
     $("here").textContent = msg.names.length > 1 ? `Here now: ${msg.names.join(", ")}.` : "";
   } else if (msg.ev === "writing") {
     const before = writers;
     writers = msg.cards;
+    if (past) return;
     for (const id of new Set([...Object.keys(before), ...Object.keys(writers)])) cards.has(id) && drawCard(id);
   } else if (msg.ev === "ping") {
     showPing(msg.x, msg.y, msg.name);
@@ -101,19 +118,48 @@ function receive(msg) {
   }
 }
 function applyLocal(m) {
+  if (m.op === "move") return setPlaces(m.items);
   const store = storeOf(m.kind);
-  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", author: me, ...m.patch });
+  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", question: false, author: me, ...m.patch });
   if (m.op === "put" && store.has(m.id)) Object.assign(store.get(m.id), m.patch);
   if (m.op === "del") store.delete(m.id);
 }
 function edit(op, kind, id, patch, { before, run } = {}) {
+  if (past) return [];
   const msg = { op, kind, id, patch };
   const step = inverse(msg, before);
   applyLocal(msg);
-  if (op === "del") kind === "card" ? dropCard(id) : dropString(id);
-  else if (op !== "restore") kind === "card" ? drawCard(id) : drawString(id);
+  if (op === "del") drop(kind, id);
+  else if (op !== "restore") draw(kind, id);
   send(msg);
   return remember(step, run);
+}
+/* Moves are lists of [kind, id, x, y], so a whole group goes in one message. */
+const placesOf = (list) => list.filter(([kind, id]) => storeOf(kind).has(id))
+  .map(([kind, id]) => [kind, id, storeOf(kind).get(id).x, storeOf(kind).get(id).y]);
+function setPlaces(items) {
+  for (const [kind, id, x, y] of items) {
+    const item = storeOf(kind).get(id);
+    if (item) Object.assign(item, { x, y });
+  }
+}
+function place(items) {
+  setPlaces(items);
+  for (const [kind, id] of items) if (storeOf(kind).has(id)) kind === "card" ? moveCard(id) : drawArea(id);
+}
+/* When you last moved each thing. Moves aren't echoed back to you, but edits are, and
+   the echo of an edit made just before a move still has the old place in it. */
+const lastMoved = new Map();
+const noteMoves = (items) => items.forEach(([, id]) => lastMoved.set(id, Date.now()));
+function sendPlaces(items) {
+  noteMoves(items);
+  for (let i = 0; i < items.length; i += 300) send({ op: "move", items: items.slice(i, i + 300) });
+}
+function shift(items, before = placesOf(items)) {
+  if (past) return [];
+  place(items);
+  sendPlaces(items);
+  return remember({ op: "move", items: before, mine: items });
 }
 
 /* ---- undo: each entry is the list of steps that reverses one thing you did ---- */
@@ -122,7 +168,7 @@ function inverse({ op, kind, id, patch }, before) {
   if (op === "del") return { op: "restore", kind, id };
   if (op !== "put") return { op: "del", kind, id, made: op === "new" };
   const now = storeOf(kind).get(id);
-  before ||= Object.fromEntries(Object.keys(patch).map((k) => [k, now[k] ?? ""]));
+  before ||= Object.fromEntries(Object.keys(patch).map((k) => [k, now[k] ?? (k === "question" ? false : "")])); // older cards lack some fields
   return { op, kind, id, patch: before, mine: patch };
 }
 function remember(step, run) {
@@ -143,20 +189,33 @@ function together(work) {
   work();
   gathering = null;
   if (steps.length) done.push(steps);
+  if (done.length > 100) done.shift();
   undone = [];
+  return steps;
 }
 function reverse(entry, from, to) {
   const at = from.indexOf(entry);
   if (at < 0) return;
+  $("toast").hidden = true; // it may still be offering this undo
   from.splice(at, 1);
   gathering = [];
   const left = [...entry].reverse().filter((s) => !takeBack(s));
-  if (gathering.length) to.push(gathering);
+  const redone = gathering;
   gathering = null;
+  if (redone.length) to.push(redone);
+  reveal(redone);
   if (left.length) toast("Someone has changed that since, so it was left alone.");
 }
 /* Reverse one step, unless it would undo somebody else's work too. */
 function takeBack(s) {
+  if (s.op === "move") {
+    const still = s.items.filter(([kind, id], i) => {
+      const item = storeOf(kind).get(id);
+      return item && item.x === s.mine[i][2] && item.y === s.mine[i][3];
+    });
+    if (still.length) shift(still);
+    return still.length > 0;
+  }
   const item = storeOf(s.kind).get(s.id);
   if (s.op === "restore") {
     if (item) return false;
@@ -174,7 +233,6 @@ function takeBack(s) {
   const keys = Object.keys(s.patch).filter((k) => (item[k] ?? "") === s.mine[k]);
   if (!keys.length) return false;
   edit("put", s.kind, s.id, Object.fromEntries(keys.map((k) => [k, s.patch[k]])));
-  reveal(s.kind === "card" ? s.id : item.from);
   return true;
 }
 function undo() {
@@ -186,8 +244,10 @@ function redo() {
 
 /* ---- drawing ---- */
 function redrawAll() {
-  [...els.keys()].forEach((id) => cards.has(id) || dropCard(id));
+  [...els.keys()].forEach((id) => cards.has(id) || eraseCard(id));
   [...knots.keys()].forEach((id) => strings.has(id) || dropString(id));
+  [...plots.keys()].forEach((id) => areas.has(id) || dropArea(id));
+  areas.forEach((_, id) => drawArea(id));
   cards.forEach((_, id) => drawCard(id));
   strings.forEach((_, id) => drawString(id));
   showFresh();
@@ -224,11 +284,12 @@ function drawCard(id) {
   const c = cards.get(id);
   const e = els.get(id) || buildCard(id);
   const [kind, t, x] = HINTS[c.type];
-  const state = ["held", "picked", "target", "dim", "found"].filter((k) => e.card.classList.contains(k));
+  const state = ["held", "picked", "chosen", "target", "dim", "found"].filter((k) => e.card.classList.contains(k));
   if (fresh.has(id)) state.push("fresh");
+  if (c.question) state.push("question");
   e.card.className = ["card", c.type, ...state].join(" ");
   e.card.dataset.stamp = e.stamp.textContent = c.stamp || "";
-  const names = (writers[id] || []).filter((n) => n !== me);
+  const names = past ? [] : (writers[id] || []).filter((n) => n !== me);
   e.writer.textContent = names.length ? `${names.join(" and ")} ${names.length > 1 ? "are" : "is"} writing` : "";
   if (names.length) e.card.dataset.color = colorFor(names[0]);
   else delete e.card.dataset.color;
@@ -239,14 +300,15 @@ function drawCard(id) {
   e.text.setAttribute("aria-label", x);
   for (const f of ["title", "text"]) {
     if (!e[f].classList.contains("editing")) {
-      if (e[f].textContent !== c[f]) e[f].textContent = c[f];
+      if (e[f].raw !== c[f]) paint(e[f], c[f]);
     } else if (c.updated_by !== me) takeIn(e[f], c[f]);
   }
+  linkUp();
   e.by.textContent = c.author || "";
   e.pin.dataset.color = colorOf(c);
-  e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}`);
+  e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}${c.question ? ", an open question" : ""}`);
   moveCard(id);
-  $("empty").hidden = cards.size > 0;
+  showEmpty();
   relight();
 }
 function moveCard(id) {
@@ -297,20 +359,25 @@ function drawString(id) {
   e.label.style.top = `${c.y}px`;
   relight();
 }
-function dropCard(id) {
+function eraseCard(id) {
   const e = els.get(id);
   e?.card.remove();
   e?.pin.remove();
   els.delete(id);
+  if (group.has(id) || picked === id) choose(chosen().filter((c) => c !== id));
+}
+function dropCard(id) {
+  eraseCard(id);
   cards.delete(id);
   stringsOf(id).forEach((s) => dropString(s.id));
   if (fresh.delete(id)) showFresh();
   if (following === id) follow(null);
+  linkUp();
   if (tying === id) tie(null);
-  if (picked === id) picked = null;
-  $("empty").hidden = cards.size > 0;
+  showEmpty();
   relight();
 }
+const showEmpty = () => ($("empty").hidden = cards.size + areas.size > 0);
 function dropString(id) {
   const e = knots.get(id);
   e?.g.remove();
@@ -321,9 +388,74 @@ function dropString(id) {
   relight();
 }
 
+/* ---- areas: labeled parts of the cork. A card is in one when its pin is ---- */
+function drawArea(id) {
+  const a = areas.get(id);
+  let e = plots.get(id);
+  if (!e) {
+    const box = make("section", "area", $("areas"));
+    const bar = make("div", "area-bar", box);
+    e = { box, title: make("div", "area-title", bar), del: make("button", "area-remove", bar), size: make("div", "area-size", box) };
+    box.dataset.id = id;
+    Object.assign(e.title, { tabIndex: 0, title: "Drag to move the area and everything in it. Right-click for color." });
+    e.title.setAttribute("role", "textbox");
+    e.title.setAttribute("aria-label", "Area name");
+    e.title.dataset.field = "title";
+    e.title.dataset.hint = "Name this area";
+    e.del.textContent = "Remove";
+    e.del.title = "Remove the area and leave its cards";
+    e.size.title = "Drag to resize";
+    plots.set(id, e);
+  }
+  if (!e.title.classList.contains("editing")) {
+    if (e.title.textContent !== a.title) e.title.textContent = a.title;
+  } else if (a.updated_by !== me) takeIn(e.title, a.title);
+  e.box.dataset.color = colorOf(a);
+  Object.assign(e.box.style, { left: `${a.x}px`, top: `${a.y}px`, width: `${a.w}px`, height: `${a.h}px` });
+  showEmpty();
+  relight();
+}
+function dropArea(id) {
+  plots.get(id)?.box.remove();
+  plots.delete(id);
+  areas.delete(id);
+  showEmpty();
+}
+const plotOf = ({ x, y, w, h }) => ({ l: x, t: y, r: x + w, b: y + h });
+const holds = (a, id) => {
+  const p = pinOf(id), b = plotOf(a);
+  return p.x >= b.l && p.x <= b.r && p.y >= b.t && p.y <= b.b;
+};
+const areasOf = (id) => [...areas.values()].filter((a) => holds(a, id));
+/* An area with its cards and any areas wholly inside it. */
+function inside(id) {
+  const a = areas.get(id), out = plotOf(a);
+  const within = [...areas.values()].filter((o) => {
+    const b = plotOf(o);
+    return o !== a && b.l >= out.l && b.t >= out.t && b.r <= out.r && b.b <= out.b && o.w * o.h < a.w * a.h;
+  });
+  return [["area", id], ...within.map((o) => ["area", o.id]), ...[...cards.keys()].filter((c) => holds(a, c)).map((c) => ["card", c])];
+}
+function addArea({ l, t, r, b }) {
+  const id = newId();
+  edit("new", "area", id, { x: Math.round(l), y: Math.round(t), w: Math.round(r - l), h: Math.round(b - t) });
+  startEditing(plots.get(id).title);
+}
+let drawing = false;
+function drawAreas(on) {
+  drawing = on;
+  document.body.classList.toggle("drawing", on);
+  $("new-area").setAttribute("aria-pressed", on);
+}
+$("new-area").onclick = () => {
+  drawAreas(!drawing);
+  if (drawing) toast("Drag on the cork to draw the area.");
+};
+
 /* ---- camera ---- */
 function look() {
   $("world").style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
+  $("world").style.setProperty("--grow", Math.max(1, 0.6 / cam.k)); // area names stay readable from afar
   $("view").style.backgroundPosition = `${cam.x}px ${cam.y}px`;
   placePings();
 }
@@ -335,15 +467,18 @@ function zoom(k, x = innerWidth / 2, y = innerHeight / 2) {
   cam.k = k;
   look();
 }
-function fit() {
-  if (cards.size) {
-    const b = { l: 1e9, t: 1e9, r: -1e9, b: -1e9 };
-    cards.forEach((c, id) => {
-      const el = els.get(id).card;
-      b.l = Math.min(b.l, c.x); b.t = Math.min(b.t, c.y);
-      b.r = Math.max(b.r, c.x + el.offsetWidth); b.b = Math.max(b.b, c.y + el.offsetHeight);
-    });
-    const top = 80, bottom = 80, side = 30;
+function boxOf(id) {
+  const c = cards.get(id), el = els.get(id).card;
+  return { l: c.x, t: c.y, r: c.x + el.offsetWidth, b: c.y + el.offsetHeight };
+}
+const around = (boxes) => boxes.reduce((a, b) => (
+  { l: Math.min(a.l, b.l), t: Math.min(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) }));
+const touching = (a, b, gap = 0) => a.l < b.r + gap && b.l < a.r + gap && a.t < b.b + gap && b.t < a.b + gap;
+const everything = () => [...[...cards.keys()].map(boxOf), ...[...areas.values()].map((a) => ({ ...plotOf(a), t: a.y - 40 }))]; // with their names
+function fit(boxes = everything()) {
+  if (boxes.length) {
+    const b = around(boxes);
+    const top = $("plate").getBoundingClientRect().bottom + 14, bottom = 80, side = 30;
     cam.k = Math.min(1, Math.max(0.15, Math.min((innerWidth - side * 2) / (b.r - b.l), (innerHeight - top - bottom) / (b.b - b.t))));
     cam.x = innerWidth / 2 - ((b.l + b.r) / 2) * cam.k;
     cam.y = top + (innerHeight - top - bottom) / 2 - ((b.t + b.b) / 2) * cam.k;
@@ -371,8 +506,15 @@ function flyToCard(id) {
   flyTo(p.x, p.y);
   pick(id);
 }
-function reveal(id) {
-  if (cards.has(id) && !onScreen(middleOf(id), 40)) flyToCard(id);
+/* After an undo, go to what changed unless some of it is already in sight. */
+function reveal(steps) {
+  const ids = steps.flatMap((s) => (s.op === "move" ? s.items.map((i) => i[1]) : strings.get(s.id)?.from || s.id));
+  const spots = ids.filter((id) => cards.has(id) || areas.has(id)).map((id) => {
+    const a = areas.get(id);
+    return a ? { x: a.x + a.w / 2, y: a.y + a.h / 2 } : { ...middleOf(id), id };
+  });
+  if (!spots.length || spots.some((p) => onScreen(p, 40))) return;
+  spots[0].id ? flyToCard(spots[0].id) : flyTo(spots[0].x, spots[0].y);
 }
 $("view").addEventListener("wheel", (e) => {
   e.preventDefault();
@@ -388,23 +530,34 @@ $("view").addEventListener("wheel", (e) => {
 }, { passive: false });
 $("in").onclick = () => zoom(cam.k * 1.25);
 $("out").onclick = () => zoom(cam.k / 1.25);
-$("fit").onclick = fit;
+$("fit").onclick = () => fit();
 
 /* ---- pointer: drag cards, drag string, pan, pinch ---- */
 const touches = new Map();
 let press = null;
 function longPress(id, x, y) {
   endDrag(null);
+  if (past) return;
   navigator.vibrate?.(15);
-  id ? showColors("card", id, x, y) : ping(x, y);
+  areas.has(id) ? showColors("area", id, x, y) : id ? showColors("card", id, x, y) : ping(x, y);
 }
 let drag = null, pinch = null, temp = null, lastSent = 0;
+const dragging = (kind, id) => Boolean(drag?.moved && drag.items?.some((i) => i[0] === kind && i[1] === id));
+/* A dashed box on the cork, from where the drag began to the pointer. */
+let frame = null;
+function drawFrame(d, e) {
+  const a = toWorld(d.sx, d.sy), b = toWorld(e.clientX, e.clientY);
+  const r = { l: Math.min(a.x, b.x), t: Math.min(a.y, b.y), r: Math.max(a.x, b.x), b: Math.max(a.y, b.y) };
+  frame ||= make("div", "frame", $("world"));
+  Object.assign(frame.style, { left: `${r.l}px`, top: `${r.t}px`, width: `${r.r - r.l}px`, height: `${r.b - r.t}px` });
+  return r;
+}
 $("view").addEventListener("pointerdown", (e) => {
   closeColors();
   closeMaker();
   land();
   if (e.button || (e.ctrlKey && e.pointerType === "mouse")) return; // right-click, or its Mac twin
-  if (e.altKey) {
+  if (e.altKey && !past) {
     e.preventDefault();
     return ping(e.clientX, e.clientY);
   }
@@ -420,12 +573,21 @@ $("view").addEventListener("pointerdown", (e) => {
   closeKnot(true);
   const pin = e.target.closest(".pin");
   const card = e.target.closest(".card");
-  const at = { sx: e.clientX, sy: e.clientY, moved: false, target: e.target };
-  if (pin) drag = { mode: "tie", id: pin.dataset.id, ...at };
+  const at = { sx: e.clientX, sy: e.clientY, moved: false, target: e.target, shift: e.shiftKey };
+  const area = e.target.closest(".area");
+  if (past) drag = { mode: "pan", x: cam.x, y: cam.y, ...at }; // look, don't touch
+  else if (drawing) drag = { mode: "area", ...at };
+  else if (pin) drag = { mode: "tie", id: pin.dataset.id, ...at };
   else if (card) {
-    const c = cards.get(card.dataset.id);
-    drag = { mode: "card", id: c.id, x: c.x, y: c.y, ...at };
-  } else drag = { mode: "pan", x: cam.x, y: cam.y, ...at };
+    const id = card.dataset.id;
+    drag = { mode: "card", id, items: placesOf((group.has(id) ? [...group] : [id]).map((i) => ["card", i])), ...at };
+  } else if (e.target.closest(".area-size")) {
+    const { w, h } = areas.get(area.dataset.id);
+    drag = { mode: "size", id: area.dataset.id, w, h, ...at };
+  } else if (area) {
+    drag = { mode: "move", id: area.dataset.id, items: placesOf(inside(area.dataset.id)), ...at };
+  } else if (e.shiftKey) drag = { mode: "box", had: chosen(), ...at };
+  else drag = { mode: "pan", x: cam.x, y: cam.y, ...at };
   if (e.pointerType === "touch") press = setTimeout(longPress, 550, drag.id, e.clientX, e.clientY);
   $("view").setPointerCapture(e.pointerId);
   e.preventDefault();
@@ -450,19 +612,31 @@ $("view").addEventListener("pointermove", (e) => {
     cam.x = drag.x + dx;
     cam.y = drag.y + dy;
     look();
-  } else if (drag.mode === "card") {
-    const c = cards.get(drag.id);
-    if (!c) return (drag = null);
-    els.get(drag.id).card.classList.add("held");
-    c.x = Math.round(drag.x + dx / cam.k);
-    c.y = Math.round(drag.y + dy / cam.k);
-    moveCard(drag.id);
+  } else if (drag.mode === "size") {
+    const a = areas.get(drag.id);
+    if (!a) return (drag = null);
+    a.w = Math.max(120, Math.round(drag.w + dx / cam.k));
+    a.h = Math.max(80, Math.round(drag.h + dy / cam.k));
+    drawArea(drag.id);
+  } else if (drag.mode === "area") {
+    drag.box = drawFrame(drag, e);
+  } else if (drag.items) {
+    const there = moved(drag, dx, dy);
+    if (!there.length) return (drag = null);
+    there.forEach(([kind, id]) => kind === "card" && els.get(id).card.classList.add("held"));
+    place(there);
     if (Date.now() - lastSent > 60) {
       lastSent = Date.now();
-      if (ws?.readyState === 1) send({ op: "put", kind: "card", id: drag.id, patch: { x: c.x, y: c.y } });
+      if (ws?.readyState === 1) sendPlaces(there);
     }
+  } else if (drag.mode === "box") {
+    const r = drawFrame(drag, e);
+    drag.hits = [...new Set([...drag.had, ...[...cards.keys()].filter((id) => touching(r, boxOf(id)))])];
+    els.forEach((x, id) => x.card.classList.toggle("chosen", drag.hits.includes(id)));
   } else stretch(drag.id, e);
 });
+const moved = (d, dx, dy) => d.items.filter(([kind, id]) => storeOf(kind).has(id))
+  .map(([kind, id, x, y]) => [kind, id, Math.round(x + dx / cam.k), Math.round(y + dy / cam.k)]);
 function cardAt(e) {
   for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
     const hit = el.closest(".card, .pin");
@@ -501,21 +675,42 @@ function endDrag(e) {
   drag = null;
   $("view").classList.remove("panning");
   if (!d) return;
-  if (d.mode === "card") {
-    els.get(d.id)?.card.classList.remove("held");
-    const c = cards.get(d.id);
-    if (d.moved && c) edit("put", "card", d.id, { x: c.x, y: c.y }, { before: { x: d.x, y: d.y } });
+  if (d.mode === "size" && d.moved && areas.has(d.id)) {
+    const { w, h } = areas.get(d.id);
+    edit("put", "area", d.id, { w, h }, { before: { w: d.w, h: d.h } });
+  }
+  if (d.items) {
+    d.items.forEach(([, id]) => els.get(id)?.card.classList.remove("held"));
+    const there = placesOf(d.items);
+    if (d.moved && there.length) shift(there, d.items.filter(([kind, id]) => storeOf(kind).has(id)));
+  }
+  frame?.remove();
+  frame = null;
+  if (d.mode === "box" && d.moved) return choose(d.hits);
+  if (d.mode === "area") {
+    if (!e) return;
+    drawAreas(false);
+    // A plain click gets a middling one.
+    const { x, y } = toWorld(d.sx, d.sy), b = d.box || { l: x, t: y, r: x + 500, b: y + 350 };
+    return addArea({ ...b, r: Math.max(b.r, b.l + 120), b: Math.max(b.b, b.t + 80) });
   }
   if (!e) return tie(null);
   if (d.mode === "tie") {
     if (d.moved) cardAt(e) ? join(d.id, cardAt(e)) : offerCard(d.id, e);
     else if (tying) join(tying, d.id);
     else tie(d.id);
-  } else if (!d.moved) {
+  } else if (!d.moved && !past) {
     if (tying) return join(tying, d.mode === "card" ? d.id : null);
+    if (d.shift) {
+      const had = chosen();
+      if (d.mode === "card") choose(had.includes(d.id) ? had.filter((id) => id !== d.id) : [...had, d.id]);
+      return;
+    }
     pick(d.mode === "card" ? d.id : null);
     if (d.mode === "pan") follow(null);
-    const field = d.target.closest(".title, .text");
+    const to = d.target.closest(".mention")?.dataset.to;
+    if (cards.has(to)) return flyToCard(to);
+    const field = d.target.closest("[data-field]");
     if (field) startEditing(field);
   }
 }
@@ -536,18 +731,21 @@ $("view").addEventListener("mousedown", (e) => {
 $("view").addEventListener("contextmenu", (e) => {
   if (e.target.closest(".editing")) return; // leave spell check alone
   e.preventDefault();
+  if (past) return;
   const string = e.target.closest("[data-string]");
   const card = e.target.closest(".card, .pin");
-  if (string) showColors("string", string.dataset.string, e.clientX, e.clientY);
+  const area = e.target.closest(".area");
+  if (area) showColors("area", area.dataset.id, e.clientX, e.clientY);
+  else if (string) showColors("string", string.dataset.string, e.clientX, e.clientY);
   else if (card) showColors("card", card.dataset.id, e.clientX, e.clientY);
 });
 $("view").addEventListener("dblclick", (e) => {
-  if (e.altKey || e.target.closest(".card, .pin, button, [data-string]")) return;
+  if (past || e.altKey || e.target.closest(".card, .pin, .area, button, [data-string]")) return;
   const p = toWorld(e.clientX, e.clientY);
   addCard("note", p.x - 100, p.y - 20);
 });
 $("view").addEventListener("click", (e) => {
-  if (e.altKey) return; // that was a ping
+  if (past || e.altKey) return; // that was a ping
   const remove = e.target.closest(".remove");
   const string = e.target.closest("[data-string]");
   if (string) return showKnot(string.dataset.string, e);
@@ -556,18 +754,85 @@ $("view").addEventListener("click", (e) => {
   if (pin && e.detail === 0) return tying ? join(tying, pin.dataset.id) : tie(pin.dataset.id);
   const start = e.target.closest(".follow");
   if (start) return follow(start.closest(".card").dataset.id);
+  if (e.target.closest(".area-remove")) {
+    const id = e.target.closest(".area").dataset.id;
+    const entry = edit("del", "area", id);
+    return toast("Area removed. Its cards are still here.", () => reverse(entry, done, undone));
+  }
   if (!remove) return;
-  const id = remove.closest(".card").dataset.id;
-  const title = cards.get(id).title || "Card";
-  const entry = edit("del", "card", id);
-  toast(`${title} removed.`, () => reverse(entry, done, undone));
+  removeCards([remove.closest(".card").dataset.id]);
 });
-function pick(id) {
-  if (picked) els.get(picked)?.card.classList.remove("picked");
-  picked = id;
-  if (!id) return;
-  els.get(id).card.classList.add("picked");
-  markSeen(id);
+function removeCards(ids) {
+  const what = ids.length > 1 ? `${ids.length} cards` : nameOf(cards.get(ids[0]));
+  const entry = together(() => ids.forEach((id) => edit("del", "card", id)));
+  toast(`${what} removed.`, () => reverse(entry, done, undone));
+}
+
+/* ---- picking: one card shows its buttons, several make a group ---- */
+const chosen = () => (picked ? [picked] : [...group]);
+const pick = (id) => choose(id ? [id] : []);
+function choose(ids) {
+  picked = ids.length === 1 ? ids[0] : null;
+  group = new Set(ids.length > 1 ? ids : []);
+  els.forEach((e, id) => {
+    e.card.classList.toggle("picked", id === picked);
+    e.card.classList.toggle("chosen", group.has(id));
+  });
+  $("group").hidden = !group.size;
+  $("group-size").textContent = `${group.size} cards`;
+  $("group").querySelector("[data-act=connect]").hidden = group.size !== 2;
+  if (picked && !past) markSeen(picked);
+}
+$("group").onclick = ({ target }) => {
+  const ids = [...group].filter((id) => cards.has(id));
+  const act = target.dataset.act, at = target.getBoundingClientRect();
+  if (act === "tidy") shift(inRows(ids));
+  if (act === "spread") spread(ids);
+  if (act === "area") {
+    const b = around(ids.map(boxOf));
+    addArea({ l: b.l - 40, t: b.t - 30, r: b.r + 40, b: b.b + 40 });
+  }
+  if (act === "connect") showLink(...ids);
+  if (act === "style") showColors("card", ids[0], at.left, at.bottom);
+  if (act === "remove") removeCards(ids);
+  if (act === "clear") choose([]);
+};
+/* Even rows that keep the rough order the cards are in now. */
+function inRows(ids, corner = around(ids.map(boxOf))) {
+  const across = Math.ceil(Math.sqrt(ids.length * 1.5));
+  const order = ids.map((id) => cards.get(id)).sort((a, b) => a.y - b.y);
+  const items = [];
+  let y = Math.round(corner.t);
+  while (order.length) {
+    const row = order.splice(0, across).sort((a, b) => a.x - b.x);
+    row.forEach((c, i) => items.push(["card", c.id, Math.round(corner.l) + i * 250, y]));
+    y += Math.max(...row.map((c) => els.get(c.id).card.offsetHeight)) + 40;
+  }
+  return items;
+}
+/* Move each overlapping card to the nearest free spot. The ones that fit stay put. */
+function spread(ids) {
+  const going = new Set(ids), items = [];
+  const taken = [...cards.keys()].filter((id) => !going.has(id)).map(boxOf);
+  const order = ids.map((id) => cards.get(id)).sort((a, b) => a.y - b.y || a.x - b.x);
+  for (const c of order) {
+    const b = boxOf(c.id);
+    const free = (dx, dy) => {
+      const at = { l: b.l + dx, t: b.t + dy, r: b.r + dx, b: b.b + dy };
+      return !taken.some((t) => touching(at, t, 16)) && at;
+    };
+    let at = free(0, 0);
+    for (let far = 40; !at; far += 40) {
+      const turns = Math.ceil(far / 8);
+      for (let i = 0; i < turns && !at; i++) {
+        const angle = (i / turns) * 2 * Math.PI;
+        at = free(Math.round(far * Math.cos(angle)), Math.round(far * Math.sin(angle)));
+      }
+    }
+    taken.push(at);
+    if (at.l !== b.l || at.t !== b.t) items.push(["card", c.id, at.l, at.t]);
+  }
+  items.length ? shift(items) : toast("Nothing overlaps.");
 }
 
 /* ---- new card on the end of a string ---- */
@@ -598,17 +863,19 @@ function closeMaker() {
 }
 
 /* ---- search and follow: both dim whatever is beside the point ---- */
-let following = null, steps = 1, hits = [], hit = -1, lighting = 0;
+let following = null, linking = null, steps = 1, hits = [], hit = -1, lighting = 0;
 function relight() {
   lighting ||= requestAnimationFrame(() => {
     lighting = 0;
+    countQuestions();
     const words = $("finder").hidden ? "" : $("find").value.trim().toLowerCase();
-    const lit = following ? within(following, steps) : words ? search(words) : null;
+    if (linking) showChain();
+    const lit = linking ? new Set(chain(...linking)) : following ? within(following, steps) : words ? search(words) : null;
     const dim = (id) => Boolean(lit) && !lit.has(id);
     els.forEach((e, id) => {
       e.card.classList.toggle("dim", dim(id));
       e.pin.classList.toggle("dim", dim(id));
-      e.card.classList.toggle("found", !following && id === hits[hit]);
+      e.card.classList.toggle("found", !following && !linking && id === hits[hit]);
     });
     knots.forEach((e, id) => {
       const s = strings.get(id), off = dim(s.from) || dim(s.to);
@@ -624,10 +891,54 @@ function within(id, far) {
   }
   return lit;
 }
+/* The shortest run of cards tied from a to b, or null. */
+function chain(a, b) {
+  const ties = new Map();
+  for (const { from, to } of strings.values()) {
+    for (const [x, y] of [[from, to], [to, from]]) ties.has(x) ? ties.get(x).push(y) : ties.set(x, [y]);
+  }
+  const cameFrom = new Map([[a, null]]);
+  for (const id of cameFrom.keys()) { // grows as it goes, nearest first
+    if (id === b) {
+      const path = [];
+      for (let at = b; at; at = cameFrom.get(at)) path.unshift(at);
+      return path;
+    }
+    for (const next of ties.get(id) || []) if (!cameFrom.has(next)) cameFrom.set(next, id);
+  }
+  return null;
+}
+function showLink(a, b) {
+  const path = chain(a, b);
+  if (!path) return toast("Nothing ties those two together yet.");
+  follow(null);
+  closeFinder();
+  choose([]);
+  linking = [a, b];
+  showChain();
+  land();
+  fit(path.map(boxOf));
+  relight();
+}
+/* Redone on every change, since someone may tie a shorter way or cut this one. */
+function showChain() {
+  const path = cards.has(linking[0]) && cards.has(linking[1]) && chain(...linking);
+  if (!path) {
+    follow(null);
+    return toast("That connection was cut.");
+  }
+  $("trail").hidden = false;
+  $("trail-what").textContent = path.length === 2 ? "Tied directly:" : `${path.length - 1} strings apart:`;
+  $("trail-name").textContent = path.map((id) => nameOf(cards.get(id))).join(" → ");
+  $("trail-far").hidden = true;
+}
 function follow(id) {
   if (id) closeFinder();
+  linking = null;
   following = id;
   $("trail").hidden = !id;
+  $("trail-far").hidden = false;
+  $("trail-what").textContent = "Following";
   if (id) {
     $("trail-name").textContent = cards.get(id).title || HINTS[cards.get(id).type][0];
     $("further").checked = steps === 2;
@@ -640,7 +951,8 @@ $("stop").onclick = () => follow(null);
 function search(words) {
   const was = hits[hit];
   hits = [...cards.values()]
-    .filter((c) => [c.title, c.text, c.author, c.stamp, HINTS[c.type][0], ...stringsOf(c.id).map((s) => s.label)]
+    .filter((c) => [c.title, c.text, c.author, c.stamp, HINTS[c.type][0], ...stringsOf(c.id).map((s) => s.label),
+      ...areasOf(c.id).map((a) => a.title)]
       .join("\n").toLowerCase().includes(words))
     .sort((a, b) => a.y - b.y || a.x - b.x)
     .map((c) => c.id);
@@ -704,7 +1016,7 @@ function noteChange(item, was) {
   if (item.updated === was?.updated) return; // only moved
   if (item.updated > seenUpTo) seenUpTo = item.updated;
   if (item.updated_by === me) fresh.delete(item.id);
-  else if (document.hidden) fresh.add(item.id);
+  else if (document.hidden || past) fresh.add(item.id);
   showFresh();
 }
 function markSeen(id) {
@@ -714,7 +1026,7 @@ function markSeen(id) {
 }
 function showFresh() {
   localStorage.setItem(seenKey, JSON.stringify({ at: seenUpTo, left: [...fresh] }));
-  $("news").hidden = !fresh.size;
+  $("news").hidden = !fresh.size || Boolean(past);
   $("next-new").textContent = `${fresh.size} new`;
 }
 $("next-new").onclick = () => {
@@ -722,6 +1034,35 @@ $("next-new").onclick = () => {
   if (next) flyToCard(next);
 };
 $("all-seen").onclick = () => [...fresh].forEach(markSeen);
+
+/* ---- open questions: cards marked as something still to find out ---- */
+let asked = null;
+const questions = () => [...cards.values()].filter((c) => c.question)
+  .sort((a, b) => ((a.created || "~") < (b.created || "~") ? -1 : 1)).map((c) => c.id);
+function countQuestions() {
+  const n = past ? 0 : questions().length;
+  $("asks").hidden = !n;
+  $("next-ask").textContent = `${n} open question${n === 1 ? "" : "s"}`;
+}
+$("next-ask").onclick = () => {
+  const all = questions();
+  asked = all[(all.indexOf(asked) + 1) % all.length];
+  if (asked) flyToCard(asked);
+};
+function cardActions(ids) {
+  const open = ids.every((id) => cards.get(id).question);
+  const actions = [[open ? "Mark answered" : "Mark as open question", () => change("card", ids, { question: !open })]];
+  if (ids.length === 1) {
+    const link = `${location.origin}${base}#card=${ids[0]}`;
+    actions.push(["Copy link", () => copyText(link, "Link copied. It opens the board at this card.")]);
+  }
+  $("card-acts").replaceChildren(...actions.map(([label, act]) => {
+    const b = make("button", "");
+    b.textContent = label;
+    b.onclick = () => { closeColors(); act(); };
+    return b;
+  }));
+}
 
 /* ---- pings: "look here", in your color, gone in a few seconds ---- */
 const pings = new Set();
@@ -764,12 +1105,118 @@ function placePings() {
 }
 addEventListener("resize", placePings);
 
+/* ---- mentions: [[a card's title]] in a card's text links to it ---- */
+const MENTION = /\[\[([^[\]\n]{1,120})\]\]/g;
+const plain = (title) => title.trim().toLowerCase();
+/* The box's own words. Mentions become links in linkUp, once every title is known. */
+function paint(box, value) {
+  box.raw = value;
+  box.links = "";
+  box.textContent = value;
+}
+let linkingUp = 0;
+function linkUp() {
+  linkingUp ||= requestAnimationFrame(() => {
+    linkingUp = 0;
+    const named = new Map();
+    cards.forEach((c) => c.title && !named.has(plain(c.title)) && named.set(plain(c.title), c.id));
+    cards.forEach((c, id) => {
+      const box = els.get(id)?.text;
+      if (!c.text.includes("[[") || !box || box.classList.contains("editing")) return;
+      const parts = c.text.split(MENTION); // odd ones are titles
+      const links = `to ${parts.filter((_, i) => i % 2).map((t) => named.get(plain(t)) || "")}`;
+      if (parts.length < 2 || box.links === links) return;
+      box.links = links;
+      box.replaceChildren(...parts.map((t, i) => {
+        if (i % 2 === 0) return t;
+        const link = make("span", "mention");
+        const to = named.get(plain(t));
+        link.textContent = t;
+        if (to) link.dataset.to = to;
+        link.title = to ? "Go to this card" : "No card has this title";
+        return link;
+      }));
+    });
+  });
+}
+/* A new title is carried into the cards that mention the old one, as part of the same undo. */
+function renameMentions(id, old, title, run) {
+  const taken = [...cards.values()].some((c) => c.id !== id && plain(c.title) === plain(old));
+  if (!old.trim() || !title.trim() || /[[\]\n]/.test(title) || plain(old) === plain(title) || taken) return;
+  const entry = done.at(-1)?.run === run ? done.at(-1) : null;
+  gathering = [];
+  cards.forEach((c) => {
+    const text = c.text.replace(MENTION, (all, t) => (plain(t) === plain(old) ? `[[${title.trim()}]]` : all));
+    if (text !== c.text && text.length <= 4000) edit("put", "card", c.id, { text });
+  });
+  if (entry) entry.push(...gathering);
+  else if (gathering.length) done.push(gathering);
+  gathering = null;
+}
+/* After "[[", offer titles that fit what's typed so far. */
+let offered = null;
+function offerMentions(box) {
+  const at = getSelection(), node = at.anchorNode;
+  const typed = node?.nodeType === 3 && box.contains(node) && node.data.slice(0, at.anchorOffset).match(/\[\[([^[\]\n]*)$/);
+  if (!typed) return closeMentions();
+  const words = plain(typed[1]), own = ownerOf(box);
+  const titles = [...new Set([...cards.values()].filter((c) => c.id !== own && !/[[\]\n]/.test(c.title)).map((c) => c.title.trim()))]
+    .filter((t) => t && plain(t).includes(words))
+    .sort((a, b) => plain(b).startsWith(words) - plain(a).startsWith(words) || a.localeCompare(b)).slice(0, 6);
+  if (!titles.length) return closeMentions();
+  offered = { box, at: 0 };
+  $("mentions").replaceChildren(...titles.map((t) => {
+    const b = make("button", "");
+    b.textContent = t;
+    b.tabIndex = -1;
+    return b;
+  }));
+  markOffer(0);
+  const spot = at.getRangeAt(0).getBoundingClientRect();
+  $("mentions").hidden = false;
+  $("mentions").style.left = `${Math.max(8, Math.min(innerWidth - $("mentions").offsetWidth - 8, spot.left))}px`;
+  $("mentions").style.top = `${Math.max(8, Math.min(innerHeight - $("mentions").offsetHeight - 8, spot.bottom + 6))}px`;
+}
+function markOffer(i) {
+  const all = [...$("mentions").children];
+  offered.at = (i + all.length) % all.length;
+  all.forEach((b, n) => b.classList.toggle("on", n === offered.at));
+}
+function closeMentions() {
+  offered = null;
+  $("mentions").hidden = true;
+}
+function takeMention(title) {
+  const at = getSelection(), node = at.anchorNode, here = at.anchorOffset;
+  const start = node.data.lastIndexOf("[[", here - 1) + 2;
+  closeMentions();
+  at.setBaseAndExtent(node, start, node, here + (node.data.startsWith("]]", here) ? 2 : 0));
+  document.execCommand("insertText", false, `${title}]]`); // keeps the browser's own undo
+}
+$("mentions").addEventListener("pointerdown", (e) => {
+  e.preventDefault(); // stay in the card
+  if (offered && e.target.closest("button")) takeMention(e.target.textContent);
+});
+$("mentions").addEventListener("mousedown", (e) => e.preventDefault());
+/* Runs before the card's own keys, so Enter picks a title and Escape only closes the list. */
+$("cards").addEventListener("keydown", (e) => {
+  if (!offered || e.isComposing) return;
+  const key = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (key) markOffer(offered.at + key);
+  else if (e.key === "Enter" || e.key === "Tab") takeMention($("mentions").children[offered.at].textContent);
+  else if (e.key === "Escape") closeMentions();
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
 /* ---- writing on cards ---- */
 let typing = null, writers = {}, writingOn = "";
+const ownerOf = (box) => box?.closest(".card, .area")?.dataset.id;
 /* Runs after focus settles, so going from title to text doesn't flicker. */
 function reportWriting() {
   setTimeout(() => {
-    const id = document.querySelector(".editing")?.closest(".card").dataset.id || "";
+    const id = ownerOf(document.querySelector(".card .editing")) || "";
     if (id === writingOn) return;
     writingOn = id;
     signal({ op: "writing", id });
@@ -784,8 +1231,9 @@ function takeIn(box, value) {
   getSelection().collapseToEnd();
 }
 function startEditing(box) {
-  if (box.classList.contains("editing")) return;
-  box.saved = read(box);
+  if (past || box.classList.contains("editing")) return;
+  if (box.links) paint(box, box.raw); // brackets and all
+  box.saved = box.first = read(box);
   box.run = newId();
   box.classList.add("editing");
   reportWriting();
@@ -795,49 +1243,58 @@ function startEditing(box) {
   getSelection().collapseToEnd();
 }
 function blurEditing() {
-  if (document.activeElement?.closest?.(".card")) document.activeElement.blur();
+  if (document.activeElement?.closest?.(".card, .area")) document.activeElement.blur();
 }
 function saveField(box) {
   clearTimeout(typing);
-  const id = box.closest(".card")?.dataset.id, f = box.dataset.field;
+  const id = ownerOf(box), f = box.dataset.field;
+  const kind = areas.has(id) ? "area" : "card";
   const value = read(box);
   // Only what was typed here: sending an untouched box would undo someone else's change.
-  if (!cards.has(id) || value === box.saved) return;
+  if (!storeOf(kind).has(id) || value === box.saved) return;
   box.saved = value;
   box.savedAt = Date.now();
-  edit("put", "card", id, { [f]: value }, { run: box.run });
+  edit("put", kind, id, { [f]: value }, { run: box.run });
 }
-$("cards").addEventListener("focusin", (e) => e.target.dataset.field && startEditing(e.target));
-$("cards").addEventListener("input", (e) => {
+$("world").addEventListener("focusin", (e) => e.target.dataset.field && startEditing(e.target));
+$("world").addEventListener("input", (e) => {
   clearTimeout(typing);
   typing = setTimeout(saveField, 500, e.target);
+  if (e.target.dataset.field === "text") offerMentions(e.target);
 });
-$("cards").addEventListener("focusout", (e) => {
+$("world").addEventListener("focusout", (e) => {
   const box = e.target;
-  if (!box.dataset.field) return;
+  if (!box.dataset.field || !box.classList.contains("editing")) return;
   saveField(box);
+  closeMentions();
   box.classList.remove("editing");
   reportWriting();
   box.contentEditable = "false";
-  const c = cards.get(box.closest(".card")?.dataset.id);
-  if (c) box.textContent = c[box.dataset.field];
+  const c = cards.get(ownerOf(box)) || areas.get(ownerOf(box));
+  if (!c) return;
+  paint(box, c[box.dataset.field]);
+  if (box.dataset.field === "title" && cards.has(c.id)) renameMentions(c.id, box.first, c.title, box.run);
+  linkUp();
 });
-$("cards").addEventListener("keydown", (e) => {
+$("world").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.dataset.field === "title") {
     e.preventDefault();
-    e.target.nextElementSibling.focus();
+    e.target.closest(".area") ? e.target.blur() : e.target.nextElementSibling.focus();
   }
 });
 addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
+  if (past && e.key === "Escape" && $("finder").hidden) return leavePast();
   if (e.key === "Escape") {
-    const busy = tying || document.querySelector(".editing, #knot:not([hidden]), #colors:not([hidden]), #maker:not([hidden])");
+    const busy = tying || drawing || document.querySelector(".editing, #knot:not([hidden]), #colors:not([hidden]), #maker:not([hidden])");
     blurEditing();
     closeKnot(true);
     closeColors();
     closeMaker();
     tie(null);
+    drawAreas(false);
     if (busy) return;
+    if (group.size) return choose([]);
     closeFinder();
     follow(null);
     return;
@@ -846,10 +1303,18 @@ addEventListener("keydown", (e) => {
   if (e.key === "/" && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     openFinder();
+  } else if (past) {
+    return;
   } else if ((e.ctrlKey || e.metaKey) && !e.altKey && ["z", "y"].includes(e.key.toLowerCase())) {
     e.preventDefault();
     if (drag) return;
     e.shiftKey || e.key.toLowerCase() === "y" ? redo() : undo();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+    e.preventDefault();
+    choose([...cards.keys()]);
+  } else if ((e.key === "Delete" || e.key === "Backspace") && chosen().length && !drag) {
+    e.preventDefault();
+    removeCards(chosen());
   }
 });
 addEventListener("pagehide", blurEditing);
@@ -872,9 +1337,67 @@ $("add").addEventListener("click", (e) => {
   addCard(type, p.x - 100, p.y);
 });
 
+/* ---- paste: text on the cork becomes cards ---- */
+const BULLET = /^\s*(?:[-*•–+]\s+(?:\[[ xX]?\]\s+)?|\d{1,3}[.)]\s+|#{1,6}\s+)/;
+const MOST = 100; // cards from one paste
+let mouse = null;
+$("view").addEventListener("pointermove", (e) => (mouse = e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : null));
+$("view").addEventListener("pointerleave", () => (mouse = null));
+/* "Name: what we know" splits there. A long line is text, not a title. */
+function cardFrom(line) {
+  line = line.replace(BULLET, "").trim();
+  const [, title, text] = line.match(/^([^:]{1,60}):\s+(\S.*)$/) || [];
+  return title ? { title, text } : line.length <= 120 ? { title: line, text: "" } : { title: "", text: line };
+}
+function pasteCards(type, list) {
+  const p = mouse ? toWorld(mouse.x, mouse.y) : toWorld(innerWidth / 2 - 100, innerHeight / 3);
+  const x = Math.round(p.x), y = Math.round(p.y);
+  if (list.some((c) => c.text.length > 4000)) toast("That was too long for one card, so the end was left off.");
+  let ids;
+  together(() => {
+    ids = list.map(({ title, text }) => {
+      const id = newId();
+      edit("new", "card", id, { type, title, text: text.slice(0, 4000), x, y });
+      return id;
+    });
+  });
+  // Their heights are only known now. Not a step of its own: undo just removes them.
+  if (ids.length > 1) {
+    const rows = inRows(ids, { l: x, t: y });
+    place(rows);
+    sendPlaces(rows);
+  }
+  choose(ids);
+}
+document.addEventListener("paste", (e) => {
+  if (past || e.target.closest?.("input, textarea, .editing") || document.querySelector("dialog[open]")) return;
+  const all = (e.clipboardData?.getData("text/plain") || "").replace(/\r\n?/g, "\n").trim();
+  if (!all) return;
+  e.preventDefault();
+  const lines = all.split("\n").filter((l) => l.replace(BULLET, "").trim());
+  if (lines.length < 2) return pasteCards("note", [cardFrom(all)]);
+  const [first, ...rest] = all.split("\n");
+  const whole = first.length <= 120 ? { title: first.trim(), text: rest.join("\n").trim() } : { title: "", text: all };
+  $("paste-lines").textContent = `${lines.length} cards, one per line`;
+  $("paste-lines").hidden = lines.length > MOST;
+  $("paste-most").hidden = lines.length <= MOST;
+  $("pasted").onclick = ({ target: { value } }) => {
+    if (!value) return;
+    $("pasted").close();
+    if (value === "one") pasteCards($("paste-type").value, [whole]);
+    if (value === "lines") pasteCards($("paste-type").value, lines.map(cardFrom));
+  };
+  $("pasted").showModal();
+});
+
 /* ---- colors ---- */
-function swatches(box, kind, id) {
-  const now = colorOf(storeOf(kind).get(id));
+/* Change everything in the list, as one undo. */
+function change(kind, ids, patch) {
+  together(() => ids.filter((id) => storeOf(kind).has(id)).forEach((id) => edit("put", kind, id, patch)));
+}
+const same = (values) => (new Set(values).size === 1 ? values[0] : null);
+function swatches(box, kind, ids) {
+  const now = same(ids.map((id) => colorOf(storeOf(kind).get(id))));
   box.replaceChildren(...COLORS.map((color) => {
     const b = make("button", "");
     const whose = Object.keys(playerColors).filter((n) => playerColors[n] === color).join(", ");
@@ -883,9 +1406,9 @@ function swatches(box, kind, id) {
     b.setAttribute("aria-label", b.title);
     b.setAttribute("aria-pressed", color === now);
     b.onclick = () => {
-      if (storeOf(kind).has(id)) edit("put", kind, id, { color });
+      change(kind, ids, { color });
       if (box === $("pin-colors")) closeColors();
-      else swatches(box, kind, id);
+      else swatches(box, kind, ids);
     };
     return b;
   }));
@@ -894,24 +1417,28 @@ function showColors(kind, id, x, y) {
   closeKnot(true);
   tie(null);
   if (!storeOf(kind).has(id)) return;
+  const ids = kind === "card" && group.has(id) ? [...group] : [id];
   const box = $("colors");
-  $("pin-colors").setAttribute("aria-label", kind === "card" ? "Pin color" : "String color");
-  swatches($("pin-colors"), kind, id);
-  $("stamps").hidden = kind !== "card";
-  if (kind === "card") stampButtons(id);
+  $("pin-colors").setAttribute("aria-label", { card: "Pin color", string: "String color", area: "Area color" }[kind]);
+  swatches($("pin-colors"), kind, ids);
+  $("stamps").hidden = $("card-acts").hidden = kind !== "card";
+  if (kind === "card") {
+    stampButtons(ids);
+    cardActions(ids);
+  }
   box.hidden = false;
   box.style.left = `${Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, x + 6))}px`;
   box.style.top = `${Math.max(8, Math.min(innerHeight - box.offsetHeight - 8, y + 6))}px`;
 }
-function stampButtons(id) {
-  const now = cards.get(id).stamp || "";
+function stampButtons(ids) {
+  const now = same(ids.map((id) => cards.get(id).stamp || ""));
   $("stamps").replaceChildren(...STAMPS.map((stamp) => {
     const b = make("button", "");
     b.textContent = stamp;
     b.setAttribute("aria-pressed", stamp === now);
     b.title = stamp === now ? "Take this stamp off" : "";
     b.onclick = () => {
-      if (cards.has(id)) edit("put", "card", id, { stamp: stamp === now ? "" : stamp });
+      change("card", ids, { stamp: stamp === now ? "" : stamp });
       closeColors();
     };
     return b;
@@ -930,7 +1457,7 @@ function showKnot(id, e) {
   openKnot = id;
   $("why").value = s.label;
   $("hunch").checked = s.hunch;
-  swatches($("knot-colors"), "string", id);
+  swatches($("knot-colors"), "string", [id]);
   const c = curve(pinOf(s.from), pinOf(s.to));
   const x = e?.detail ? e.clientX : c.x * cam.k + cam.x, y = e?.detail ? e.clientY : c.y * cam.k + cam.y;
   const k = $("knot");
@@ -953,6 +1480,180 @@ $("cut").onclick = () => {
   const entry = edit("del", "string", openKnot);
   toast("String cut.", () => reverse(entry, done, undone));
 };
+
+/* ---- links to a card: the part after # never leaves the browser ---- */
+function goToLink() {
+  const id = location.hash.match(/^#card=([a-z0-9]+)$/)?.[1];
+  if (!id || !seen) return;
+  history.replaceState(null, "", base);
+  cards.has(id) ? flyToCard(id) : toast("That card isn't on the board any more.");
+}
+addEventListener("hashchange", goToLink);
+async function copyText(text, said) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch { // plain http, or no permission
+    const box = make("textarea", "", document.querySelector("dialog[open]") || document.body);
+    box.value = text;
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    if (!ok) return toast("Your browser wouldn't copy that.");
+  }
+  toast(said);
+}
+
+/* ---- earlier days: the server keeps a copy from the start of each active day ---- */
+const when = (at) => new Date(at).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const copies = new Map(); // day -> the board then
+async function listDays() {
+  const r = await fetch(`${base}/days`);
+  if (!r.ok) throw Error();
+  return r.json();
+}
+async function boardOn(day) {
+  if (!copies.has(day)) {
+    const r = await fetch(`${base}/days/${day}`);
+    if (!r.ok) throw Error();
+    copies.set(day, await r.json());
+  }
+  return copies.get(day);
+}
+const noDays = () => toast("Couldn't fetch the earlier days. Check your connection.");
+
+/* ---- recap: what changed since one of those days, as text to paste elsewhere ---- */
+function recap(was, at) {
+  const old = { cards: was.cards || {}, strings: was.strings || {} };
+  const now = [...cards.values()], ties = [...strings.values()];
+  const line = (c) => `${nameOf(c)} (${c.type})`;
+  const about = (c) => {
+    const text = c.title ? c.text.replace(MENTION, "$1").replace(/\s+/g, " ").trim() : "";
+    return line(c) + (text && `: ${text.length > 140 ? `${text.slice(0, 139).trim()}…` : text}`);
+  };
+  const tie = (s, from) => `${nameOf(from(s.from))} – ${nameOf(from(s.to))}${s.label && `: ${s.label}`}${s.hunch ? " (a hunch)" : ""}`;
+  const here = (id) => cards.get(id), then = (id) => old.cards[id];
+  const both = now.filter((c) => then(c.id));
+  const parts = [
+    ["New cards", now.filter((c) => !then(c.id)).map(about)],
+    ["New string", ties.filter((s) => !old.strings[s.id]).map((s) => tie(s, here))],
+    ["Stamped", now.filter((c) => c.stamp && c.stamp !== then(c.id)?.stamp).map((c) => `${nameOf(c)}: ${c.stamp}`)],
+    ["Answered", both.filter((c) => then(c.id).question && !c.question).map(nameOf)],
+    ["Rewritten", both.filter((c) => c.title !== then(c.id).title || c.text !== then(c.id).text).map(about)],
+    ["Taken down", Object.values(old.cards).filter((c) => !cards.has(c.id)).map(line)],
+    ["Cut string", Object.values(old.strings).filter((s) => !strings.has(s.id) && cards.has(s.from) && cards.has(s.to)).map((s) => tie(s, here))],
+    ["Open questions", now.filter((c) => c.question).map(nameOf)],
+  ].filter(([title, list]) => list.length);
+  const news = parts.some(([title]) => title !== "Open questions");
+  return [`${$("name").textContent}: since ${when(at)}`, ...(news ? [] : ["Nothing has changed."]),
+    ...parts.map(([title, list]) => [title, ...list.map((l) => `- ${l}`)].join("\n"))].join("\n\n");
+}
+$("open-recap").onclick = async () => {
+  $("more").hidePopover();
+  let days;
+  try { days = await listDays(); } catch { return noDays(); }
+  if (!days.length) return toast("Nothing to compare with yet. Earlier copies start with the next edit.");
+  blurEditing();
+  $("since").replaceChildren(...days.reverse().map(({ day, at }) => Object.assign(document.createElement("option"), { value: day, textContent: when(at) })));
+  const write = async () => {
+    const { day, at } = days[$("since").selectedIndex];
+    try { $("recap-text").value = recap(await boardOn(day), at); } catch { return noDays(); }
+    const n = $("recap-text").value.length;
+    $("recap-size").textContent = `${n.toLocaleString()} characters.${n > 2000 ? " Discord takes 2,000 in one message." : ""}`;
+  };
+  $("since").onchange = write;
+  await write();
+  $("recap").showModal();
+};
+$("copy-recap").onclick = () => {
+  copyText($("recap-text").value, "Recap copied.");
+  $("recap").close();
+};
+
+/* ---- rewind: look at the board as it was. Nothing can be edited there ---- */
+let reel = [], playing = 0, turning = 0;
+const swapIn = (board) => {
+  for (const [store, items] of [[cards, board.cards], [strings, board.strings], [areas, board.areas]]) {
+    store.clear();
+    for (const item of items instanceof Map ? items.values() : Object.values(items || {})) store.set(item.id, item);
+  }
+  redrawAll();
+};
+function keepUp(msg) {
+  if (msg.ev === "move") {
+    for (const [kind, id, x, y] of msg.items) {
+      const item = past[`${kind}s`].get(id);
+      if (item) past[`${kind}s`].set(id, { ...item, x, y });
+    }
+  } else if (msg.ev === "del") past[`${msg.kind}s`].delete(msg.id);
+  else {
+    if (msg.kind === "card") noteChange(msg.item, past.cards.get(msg.item.id));
+    past[`${msg.kind}s`].set(msg.item.id, msg.item);
+  }
+  if (Number($("when").value) === reel.length) swapIn(past);
+}
+async function rewind() {
+  $("more").hidePopover();
+  try { reel = await listDays(); } catch { return noDays(); }
+  if (!reel.length) return toast("No earlier days yet. A copy is kept from the start of each active day.");
+  if (past) return;
+  blurEditing();
+  closeKnot(true);
+  closeFinder();
+  follow(null);
+  tie(null);
+  drawAreas(false);
+  choose([]);
+  $("toast").hidden = true; // its Undo would do nothing here
+  past = { cards: new Map(cards), strings: new Map(strings), areas: new Map(areas) };
+  document.body.classList.add("past");
+  $("rewind").hidden = false;
+  $("when").max = reel.length;
+  $("when").value = reel.length;
+  $("when").focus();
+  await turnTo(reel.length);
+  fit();
+}
+/* The last stop on the slider is now. */
+async function turnTo(i) {
+  const turn = ++turning;
+  let board = past;
+  try { if (i < reel.length) board = await boardOn(reel[i].day); } catch { noDays(); return stopPlaying(); }
+  if (!past || turn !== turning) return; // moved on while it loaded
+  $("then").textContent = i < reel.length ? when(reel[i].at) : "Now";
+  $("when").setAttribute("aria-valuetext", $("then").textContent);
+  swapIn(board);
+}
+function leavePast() {
+  if (!past) return;
+  stopPlaying();
+  turning++;
+  closeFinder();
+  const board = past;
+  past = null;
+  document.body.classList.remove("past");
+  $("rewind").hidden = true;
+  swapIn(board);
+}
+function stopPlaying() {
+  clearTimeout(playing);
+  playing = 0;
+  $("play").textContent = "Play";
+}
+$("play").onclick = () => {
+  if (playing) return stopPlaying();
+  $("play").textContent = "Pause";
+  let i = Number($("when").value) === reel.length ? -1 : Number($("when").value);
+  const next = async () => {
+    $("when").value = ++i;
+    await turnTo(i);
+    if (!playing) return;
+    i < reel.length ? (playing = setTimeout(next, 900)) : stopPlaying();
+  };
+  playing = setTimeout(next);
+};
+$("when").oninput = (e) => { stopPlaying(); turnTo(Number(e.target.value)); };
+$("open-rewind").onclick = rewind;
+$("leave").onclick = leavePast;
 
 /* ---- names and messages ---- */
 let toastTimer;

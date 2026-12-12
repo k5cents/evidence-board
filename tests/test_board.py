@@ -88,6 +88,71 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(live.apply(back, "Bob"), [])
         self.assertEqual(list(live.state["strings"]), ["tttttttt"])
 
+    async def test_moving_a_group(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        for id_ in (A, B):
+            await ann.send_json(new(id_))
+            await self.until(bob, "put")
+        before = self.app[board.BOARDS][self.url[3:]].state["cards"][A]["updated_by"]
+        moves = [["card", A, 10, 20], ["card", B, -5, 3.6], ["card", "gonegone", 1, 1]]
+        await bob.send_json({"op": "move", "items": moves})
+        got = await self.until(ann, "move")
+        self.assertEqual(got["items"], [["card", A, 10, 20], ["card", B, -5, 4]])
+        self.assertEqual(before, (await self.export())["cards"][0]["updated_by"])
+        # One bad move refuses the lot.
+        for bad in ([["card", A, 1, 1], ["card", B, "1", 1]], [["string", S, 1, 1]], [["card", A]], "x", None,
+                    [["card", A, 1, 1]] * (board.MAX_MOVES + 1)):
+            await bob.send_json({"op": "move", "items": bad})
+            await self.until(bob, "error")
+        self.assertEqual((await self.export())["cards"][0]["x"], 10)
+
+    async def test_areas(self):
+        key = self.url[3:]
+        live = board.Board(key)
+        del live.state["areas"]  # a board from before areas
+        live.save()
+        live = board.Board(key)
+        live.apply(new(S, "area", title="Vallaki", x=0, y=0, w=300, h=200), "Ann")
+        live.apply(new(A, x=0, y=0), "Ann")
+        live.apply(new(B, x=250, y=0), "Ann")  # its pin is past the edge
+        self.assertEqual([c["areas"] for c in live.export()["cards"]], [["Vallaki"], []])
+        live.apply({"op": "move", "items": [["area", S, 200, 0]]}, "Bob")
+        self.assertEqual([c["areas"] for c in live.export()["cards"]], [[], ["Vallaki"]])
+        live.apply({"op": "del", "kind": "area", "id": S}, "Bob")
+        self.assertEqual((live.state["areas"], len(live.state["cards"])), ({}, 2))
+        live.apply({"op": "restore", "kind": "area", "id": S}, "Bob")
+        self.assertEqual(live.state["areas"][S]["title"], "Vallaki")
+        for bad in (5, -50, "9", 1e9):
+            with self.assertRaises(ValueError):
+                live.apply({"op": "put", "kind": "area", "id": S, "patch": {"w": bad}}, "Ann")
+
+    async def test_open_questions(self):
+        live = board.Board(self.url[3:])
+        live.apply(new(A), "Ann")
+        del live.state["cards"][A]["question"]  # a board from before questions
+        self.assertIs(live.export()["cards"][0]["question"], False)
+        live.apply({"op": "put", "kind": "card", "id": A, "patch": {"question": True}}, "Bob")
+        self.assertIs(live.export()["cards"][0]["question"], True)
+        with self.assertRaises(ValueError):
+            live.apply({"op": "put", "kind": "card", "id": A, "patch": {"question": "yes"}}, "Ann")
+
+    async def test_earlier_days(self):
+        key = self.url[3:]
+        self.assertEqual(await (await self.client.get(self.url + "/days")).json(), [])
+        live = board.Board(key)
+        live.apply(new(A, title="first"), "Ann")
+        live.save()  # keeps the empty board as today's copy
+        live.apply(new(B, title="second"), "Ann")
+        live.save()
+        (board.DATA / "backups" / f"{key}-notes.json").write_text("{}")
+        [only] = await (await self.client.get(self.url + "/days")).json()
+        self.assertEqual(only["day"], board.now()[:10])
+        was = await (await self.client.get(f"{self.url}/days/{only['day']}")).json()
+        self.assertEqual((was["name"], was["cards"]), ("Case", {}))
+        for path in ("1999-01-01", "notes", "..%2F..", "2026-01-02.json"):
+            self.assertEqual((await self.client.get(f"{self.url}/days/{path}")).status, 404, path)
+
     async def test_stamps(self):
         live = board.Board(self.url[3:])
         live.apply(new(A), "Ann")
@@ -139,8 +204,11 @@ class BoardTest(AioHTTPTestCase):
         board.set_password(key, "correct horse")
         page = await self.client.get(self.url)
         self.assertEqual(page.status, 401)
+        self.assertEqual((await self.client.get("/static/unlock.js")).status, 200)
         self.assertNotIn("Case", await page.text())
-        for path in ("/export.json", "/live"):
+        (board.DATA / "backups").mkdir()
+        (board.DATA / "backups" / f"{key}-2026-01-02.json").write_text('{"name": "Case"}')
+        for path in ("/export.json", "/live", "/days", "/days/2026-01-02"):
             self.assertEqual((await self.client.get(self.url + path)).status, 401, path)
 
         bad = await self.client.post(self.url + "/unlock", data={"password": "wrong"})

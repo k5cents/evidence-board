@@ -10,6 +10,7 @@
 <body>
 <main id="view" aria-label="Evidence board">
   <div id="world">
+    <div id="areas"></div>
     <div id="cards"></div>
     <svg id="lines" aria-hidden="true"></svg>
     <div id="labels"></div>
@@ -24,6 +25,7 @@
   <p><span id="here"></span> <button id="me" type="button" title="Change your name"></button></p>
   <p id="news" hidden><button type="button" id="next-new" title="Go to the next card that changed since you last looked"></button>
     <button type="button" id="all-seen">Mark all seen</button></p>
+  <p id="asks" hidden><button type="button" id="next-ask" title="Go to the next card marked as an open question"></button></p>
 </header>
 <div id="corner">
   <p id="offline" role="status" hidden>Connection lost. Keep working; changes will send when it's back.</p>
@@ -33,9 +35,19 @@
     <button type="button" id="close-finder">Close</button>
   </div>
   <div id="trail" hidden>
-    <span>Following <b id="trail-name"></b></span>
-    <label><input type="checkbox" id="further"> One step further</label>
+    <span><span id="trail-what">Following</span> <b id="trail-name"></b></span>
+    <label id="trail-far"><input type="checkbox" id="further"> One step further</label>
     <button type="button" id="stop">Stop</button>
+  </div>
+  <div id="group" role="group" aria-label="Selected cards" hidden>
+    <b id="group-size" role="status"></b>
+    <button type="button" data-act="tidy" title="Line them up in rows">Tidy up</button>
+    <button type="button" data-act="spread" title="Move overlapping cards apart">Spread out</button>
+    <button type="button" data-act="area" title="Draw a labeled area around them">Put in an area</button>
+    <button type="button" data-act="connect" title="Show the string between them">How are they connected?</button>
+    <button type="button" data-act="style">Color, stamp or question</button>
+    <button type="button" data-act="remove">Remove</button>
+    <button type="button" data-act="clear">Clear</button>
   </div>
 </div>
 <div id="arrows"></div>
@@ -46,15 +58,29 @@
   <button type="button" data-type="place">Place</button>
   <button type="button" data-type="clue">Clue</button>
   <button type="button" data-type="theory">Theory</button>
+  <button type="button" id="new-area" aria-pressed="false" title="Draw a labeled area on the cork">Area</button>
 </nav>
 <nav id="tools" aria-label="View">
   <button type="button" id="out" aria-label="Zoom out">&minus;</button>
   <button type="button" id="in" aria-label="Zoom in">+</button>
   <button type="button" id="fit">Show all</button>
   <button type="button" id="search" title="Search (/)">Search</button>
-  <a id="export" download>Export</a>
+  <button type="button" popovertarget="more">More</button>
   <button type="button" id="help" aria-label="How to use the board">?</button>
 </nav>
+
+<div id="more" popover>
+  <button type="button" id="open-recap">Recap<small>What changed since an earlier day, as text to share</small></button>
+  <button type="button" id="open-rewind">Rewind<small>See the board as it was</small></button>
+  <a id="export" download>Export<small>Everything, as a JSON file</small></a>
+</div>
+
+<div id="rewind" role="group" aria-label="Rewind" hidden>
+  <button type="button" id="play">Play</button>
+  <input type="range" id="when" min="0" step="1" aria-label="Day">
+  <b id="then"></b>
+  <button type="button" id="leave">Back to the live board</button>
+</div>
 
 <form id="knot" hidden>
   <label for="why">What connects these?</label>
@@ -67,6 +93,7 @@
 <div id="colors" hidden>
   <div id="pin-colors" class="swatches" role="group"></div>
   <div id="stamps" role="group" aria-label="Stamp"></div>
+  <div id="card-acts" role="group" aria-label="Card"></div>
 </div>
 
 <div id="maker" role="group" aria-label="What's on the end of this string?" hidden>
@@ -76,6 +103,8 @@
   <button type="button" data-type="clue">Clue</button>
   <button type="button" data-type="theory">Theory</button>
 </div>
+
+<div id="mentions" role="listbox" aria-label="Cards to mention" hidden></div>
 
 <div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
 
@@ -89,6 +118,34 @@
   </form>
 </dialog>
 
+<dialog id="pasted">
+  <h2>Pin what you pasted</h2>
+  <p><label>Kind of card
+    <select id="paste-type">
+      <option value="note">Note</option>
+      <option value="person">Person</option>
+      <option value="place">Place</option>
+      <option value="clue">Clue</option>
+      <option value="theory">Theory</option>
+    </select></label></p>
+  <p id="paste-most">That's too many lines to make a card from each. The most is 100.</p>
+  <div class="choices">
+    <button type="button" id="paste-lines" value="lines"></button>
+    <button type="button" value="one">One card</button>
+    <button type="button" value="cancel" class="plain">Cancel</button>
+  </div>
+</dialog>
+
+<dialog id="recap">
+  <form method="dialog">
+    <h2>Recap</h2>
+    <p><label>Since the board was last left on <select id="since"></select></label></p>
+    <textarea id="recap-text" rows="14" readonly aria-label="Recap"></textarea>
+    <p id="recap-size" role="status"></p>
+    <div class="choices"><button type="button" id="copy-recap">Copy</button><button type="submit" class="plain">Close</button></div>
+  </form>
+</dialog>
+
 <dialog id="how">
   <form method="dialog">
     <h2>Working the board</h2>
@@ -96,11 +153,16 @@
       <dt>Double-click the cork</dt><dd>New note</dd>
       <dt>Drag a pin to a card</dt><dd>Tie them together</dd>
       <dt>Drag a pin to the cork</dt><dd>New card, already tied</dd>
-      <dt>Right-click a card</dt><dd>Change its color or stamp it</dd>
+      <dt>Right-click a card</dt><dd>Color it, stamp it, mark it an open question, or copy a link to it</dd>
+      <dt>Shift-drag, or Shift-click</dt><dd>Select several cards, to move, tidy, stamp or remove together</dd>
+      <dt>Area</dt><dd>Draw a labeled part of the board; drag its name to move everything in it</dd>
+      <dt><kbd>[[</kbd> in a card</dt><dd>Mention another card by its title</dd>
+      <dt><kbd>Ctrl V</kbd> on the cork</dt><dd>Turn copied text into cards</dd>
       <dt>Follow, on a card</dt><dd>Dim everything it isn't tied to</dd>
       <dt>Alt-click anywhere</dt><dd>Show everyone where to look (Option on a Mac)</dd>
       <dt><kbd>/</kbd></dt><dd>Search; Enter for the next match</dd>
       <dt><kbd>Ctrl Z</kbd></dt><dd>Undo your last change (<kbd>Cmd Z</kbd> on a Mac); add Shift to redo</dd>
+      <dt>More</dt><dd>Recap what changed, rewind to an earlier day, or export</dd>
     </dl>
     <button type="submit">Got it</button>
   </form>

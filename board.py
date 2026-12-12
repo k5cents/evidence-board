@@ -29,11 +29,13 @@ DATA = Path(os.environ.get("BOARD_DATA", "data"))
 WEB = Path(__file__).parent / "web"
 KEY = re.compile(r"[A-Za-z0-9_-]{16,40}")
 ID = re.compile(r"[a-z0-9]{6,24}")
+DAY = re.compile(r"\d{4}-\d\d-\d\d")
 TYPES = ("note", "person", "place", "clue", "theory")
 COLORS = ("red", "blue", "green", "yellow", "purple", "white")
 STAMPS = ("confirmed", "ruled out", "dead")
 NO_COLOR = "yellow"  # for names the board has no color for
-MAX_CARDS, MAX_STRINGS = 1000, 3000
+LIMITS = {"card": 1000, "string": 3000, "area": 100}
+MAX_MOVES = 500  # cards in one message
 KEEP_BACKUPS = 60
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -57,6 +59,12 @@ def coord(v):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not abs(v) <= 100_000:
         raise ValueError("bad coordinate")
     return round(v)
+
+
+def size(v):
+    if coord(v) < 40:
+        raise ValueError("too small")
+    return coord(v)
 
 
 def flag(v):
@@ -93,12 +101,14 @@ def stamp(v):
 
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
-             "x": coord, "y": coord, "color": color, "stamp": stamp},
+             "x": coord, "y": coord, "color": color, "stamp": stamp, "question": flag},
     "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
+    "area": {"title": text(120), "x": coord, "y": coord, "w": size, "h": size, "color": color},
 }
 DEFAULTS = {  # an empty color means the author's own
-    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": ""},
+    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": "", "question": False},
     "string": {"label": "", "hunch": False, "color": ""},
+    "area": {"title": "", "x": 0, "y": 0, "w": 500, "h": 350, "color": ""},
 }
 
 
@@ -107,17 +117,20 @@ class Board:
         self.key = key
         self.path = DATA / f"{key}.json"
         self.state = json.loads(self.path.read_text())
+        self.state.setdefault("areas", {})  # boards from before areas
         self.clients = {}  # websocket -> display name
         self.writing = {}  # websocket -> id of the card being written on
         self.trash = {}    # id -> (kind, the card or string, strings cut with it), for undo
         self.saver = None
 
     def items(self, kind):
-        return self.state["cards" if kind == "card" else "strings"]
+        return self.state[kind + "s"]
 
     def apply(self, msg, who):
         """Apply one edit and return the events to broadcast."""
         op, kind, id_ = msg.get("op"), msg.get("kind"), msg.get("id")
+        if op == "move":
+            return self._move(msg)
         if kind not in FIELDS:
             raise ValueError("unknown kind")
         matches(ID)(id_)
@@ -142,6 +155,22 @@ class Board:
             return self._restore(id_)
         return []
 
+    def _move(self, msg):
+        """Move many things at once. Like any move, it doesn't count as a change."""
+        moves = msg.get("items")
+        if not isinstance(moves, list) or len(moves) > MAX_MOVES:
+            raise ValueError("bad move")
+        clean = []
+        for move in moves:
+            kind, id_, x, y = move
+            if kind not in FIELDS or "x" not in FIELDS[kind]:
+                raise ValueError("bad move")
+            clean.append([kind, matches(ID)(id_), coord(x), coord(y)])
+        clean = [m for m in clean if m[1] in self.items(m[0])]
+        for kind, id_, x, y in clean:
+            self.items(kind)[id_].update(x=x, y=y)
+        return [{"ev": "move", "items": clean}] if clean else []
+
     def _clean(self, kind, msg):
         patch = msg.get("patch")
         if not isinstance(patch, dict):
@@ -151,7 +180,7 @@ class Board:
     def _new(self, items, kind, id_, msg, who):
         if id_ in items:
             return []
-        if len(items) >= (MAX_CARDS if kind == "card" else MAX_STRINGS):
+        if len(items) >= LIMITS[kind]:
             raise ValueError("the board is full")
         item = {"id": id_, **DEFAULTS[kind], **self._clean(kind, msg)}
         if kind == "string":
@@ -170,11 +199,11 @@ class Board:
     def _restore(self, id_):
         kind, item, strings = self.trash.pop(id_)
         events = []
-        if kind == "card":
-            self.state["cards"][id_] = item
-            events.append({"ev": "put", "kind": "card", "item": item})
-        else:
+        if kind == "string":
             strings = [item]
+        else:
+            self.items(kind)[id_] = item
+            events.append({"ev": "put", "kind": kind, "item": item})
         for s in strings:
             if self._can_tie(s["from"], s["to"]):
                 self.state["strings"][s["id"]] = s
@@ -193,7 +222,7 @@ class Board:
                 del strings[s["id"]]
                 events.append({"ev": "del", "kind": "string", "id": s["id"]})
         self.trash[id_] = (kind, item, cut)
-        while len(self.trash) > 300:
+        while len(self.trash) > 2 * LIMITS["card"]:
             del self.trash[next(iter(self.trash))]
         return events
 
@@ -205,6 +234,17 @@ class Board:
             for old in sorted(today.parent.glob(f"{self.key}-*.json"))[:-KEEP_BACKUPS]:
                 old.unlink()
         write(self.path, self.state)
+
+    def days(self):
+        """The saved copies, oldest first: each is the board as that day's first edit found it."""
+        found = []
+        for path in sorted((DATA / "backups").glob(f"{self.key}-*.json")):
+            day = path.stem[len(self.key) + 1:]
+            if DAY.fullmatch(day):
+                # Copying kept the file's time, which is when the board was last saved before then.
+                at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                found.append({"day": day, "at": at.isoformat(timespec="seconds")})
+        return found
 
     def save_soon(self):
         async def later():
@@ -264,6 +304,12 @@ class Board:
             theirs = self.state.get("colors", {}).get(item["author"], NO_COLOR)
             return item.get("color") or theirs
 
+        def holding(card):
+            # A card is in an area when its pin is; the page uses the same rule.
+            x, y = card["x"] + (110 if card["type"] == "theory" else 100), card["y"] + 10
+            return [a["title"] for a in self.state["areas"].values()
+                    if a["title"] and a["x"] <= x <= a["x"] + a["w"] and a["y"] <= y <= a["y"] + a["h"]]
+
         strings = [{**s, "color": shade(s), "from_title": name(s["from"]), "to_title": name(s["to"])}
                    for s in self.state["strings"].values()]
         tied = {i for s in strings for i in (s["from"], s["to"])}
@@ -271,8 +317,10 @@ class Board:
             "board": self.state["name"],
             "exported": now(),
             "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string; "
-                     "'stamp' is the players' verdict.",
-            "cards": [{"stamp": "", **c, "color": shade(c), "loose": c["id"] not in tied} for c in cards.values()],
+                     "'stamp' is the players' verdict; 'question' marks what they still want answered; "
+                     "'areas' are the labeled parts of the board a card is in.",
+            "cards": [{"stamp": "", "question": False, **c, "color": shade(c), "loose": c["id"] not in tied, "areas": holding(c)}
+                      for c in cards.values()],
             "strings": strings,
         }
 
@@ -398,6 +446,18 @@ async def export(request):
         "Content-Disposition": f'attachment; filename="evidence-board-{now()[:10]}.json"'})
 
 
+async def days(request):
+    return web.json_response(find(request).days())
+
+
+async def day(request):
+    board = find(request)
+    path = DATA / "backups" / f"{board.key}-{request.match_info['day']}.json"
+    if not path.is_file():
+        raise web.HTTPNotFound(text="No copy from that day.")
+    return web.FileResponse(path)
+
+
 async def live(request):
     board = find(request)
     if len(board.clients) >= 40:
@@ -423,7 +483,7 @@ async def live(request):
             if events:
                 board.save_soon()
             # Echoing a drag to the person dragging makes the card jump back.
-            moving = msg.get("op") == "put" and set(msg["patch"]) <= {"x", "y"}
+            moving = msg.get("op") == "move" or (msg.get("op") == "put" and set(msg["patch"]) <= {"x", "y"})
             for event in events:
                 await board.send(event, skip=ws if moving else None)
     finally:
@@ -471,12 +531,14 @@ def make_app():
     app.add_routes([
         web.get("/", front),
         web.get("/healthz", healthz),
-        web.get(r"/static/{name:(?:board\.js|board\.css)}", asset),
+        web.get(r"/static/{name:(?:board\.js|board\.css|unlock\.js)}", asset),
         web.get("/b/{key}", page),
         web.get("/b/{key}/unlock", back),
         web.post("/b/{key}/unlock", unlock),
         web.get("/b/{key}/live", live),
         web.get("/b/{key}/export.json", export),
+        web.get("/b/{key}/days", days),
+        web.get(r"/b/{key}/days/{day:\d{4}-\d\d-\d\d}", day),
     ])
     return app
 
@@ -485,7 +547,8 @@ def create(name, people, colors=None):
     DATA.mkdir(parents=True, exist_ok=True)
     key = secrets.token_urlsafe(16)
     write(DATA / f"{key}.json",
-          {"name": name, "people": people, "colors": colors or {}, "created": now(), "cards": {}, "strings": {}})
+          {"name": name, "people": people, "colors": colors or {}, "created": now(),
+           "cards": {}, "strings": {}, "areas": {}})
     return key
 
 

@@ -4,6 +4,43 @@ A shared corkboard for a tabletop group: cards and colored string, live for ever
 
 The server is one Python file using aiohttp, the page is plain JavaScript, and each board is a JSON file.
 
+![A board from the first sessions of Curse of Strahd: cards for people, places, clues and theories, tied with colored string](docs/board.jpg)
+
+## Features
+
+**Build the board**
+
+- **Cards** for notes, people, places, clues and theories. Double-click the cork for a quick note.
+- **String:** drag from one pin to another, then label it or mark it a hunch. Drag to empty cork for a new card that's already tied.
+- **Paste** text onto the cork to make one card, or a card per line.
+- **Areas:** labeled parts of the board that carry their cards when you drag the name.
+- **Select several** with Shift-drag or Shift-click, to move, line up, spread out, stamp or remove together.
+- **Undo and redo** your own changes, without touching anyone else's.
+
+**Work the case**
+
+- **Stamps:** confirmed, ruled out or dead. Right-click a card for these and its color.
+- **Open questions:** mark cards you still need to answer, and step through them from the corner.
+- **Search** with `/`, covering titles, text, names, stamps, string labels and areas.
+- **Follow** a card to dim everything it isn't tied to.
+- **How are they connected?** Select two cards to see the shortest string between them.
+- **Mentions:** type `[[` to link to another card by its title.
+
+**Play together**
+
+- **Live:** see who's here and who's writing. Edits made offline are sent when you reconnect.
+- **Player colors:** pins and string take the color of whoever placed them.
+- **Look here:** Alt-click (Option on a Mac) to point everyone at a spot.
+- **What's new:** step through cards others changed since you last looked.
+- **Card links:** copy a link that opens the board at one card. It opens the whole board, so share it with care.
+- **Recap:** what changed since an earlier day, as text for Discord or your notes.
+- **Rewind:** look back through earlier days, read-only.
+- **Export** everything as JSON.
+
+The `?` button on the board lists the controls.
+
+![Two cards selected, with the string between them lit and everything else dimmed](docs/connected.jpg)
+
 ## Run it
 
 ```bash
@@ -38,28 +75,14 @@ sudo install -m 644 deploy/evidence-board-firewall.service /etc/systemd/system/
 sudo systemctl enable --now evidence-board-firewall
 ```
 
-## Use it
-
-- **Cards:** add one from the toolbar, or double-click the cork for a note. Drag to move, click the text to edit.
-- **String:** drag a pin to another card, or tap one pin and then the other card. Drag it to empty cork to make a new card that's already tied. Click a string to label it, mark it a hunch, or cut it.
-- **Colors:** pins and string take the color of whoever placed them. Right-click one to change it, or long-press a card on a phone. Colors are red, blue, green, yellow, purple and white. Names without one get yellow.
-- **Stamps:** the same menu stamps a card confirmed, ruled out or dead. Cards that are ruled out, and dead theories, fade but stay up.
-- **New:** "3 new" in the corner steps through cards other people added or changed since you last looked. Each device keeps its own count, and moving a card doesn't count.
-- **Search:** press `/`. Enter goes to the next match and Shift+Enter to the one before. It covers titles, text, names, stamps and string labels.
-- **Follow:** this button on a card dims everything the card isn't tied to. "One step further" adds whatever those cards are tied to.
-- **Look here:** Alt-click (Option on a Mac), or long-press the cork on a phone, to show everyone a spot. If it's off their screen they get an arrow to click.
-- **Who's writing:** a card someone is writing on is outlined in their color. If two people change the same text at once, the last one to type wins.
-- **Undo:** Ctrl+Z or Cmd+Z takes back your own changes, and Shift redoes them. It leaves anything someone else has changed since. Reloading the page clears the history.
-- **Export:** the Export button downloads JSON. Cards carry their author and edit times (moving a card isn't an edit), strings carry the titles they join, `loose` marks cards with no string, and `stamp` is the card's stamp.
-
 ## Look after it
 
 Run these with `docker compose exec evidence-board` in front. With more than one board, add its key at the end.
 
 - **`python board.py password`** sets, changes or (if left empty) removes the password. It applies at once. Devices are remembered for 180 days, and changing the password signs them out on their next page load. Restart the container to cut off pages already open. Ten wrong tries from one address means a ten-minute wait.
-- **`python board.py export`** prints the same JSON as the button, without needing the password.
+- **`python board.py export`** prints the same JSON as More > Export, without needing the password.
 
-Everything is in `data/`: `<key>.json` is the board and `<key>.lock` its hashed password. `backups/` keeps a copy from the start of each active day, up to 60. To replace a leaked link, stop the server, rename both to a new key, and start it again.
+Everything is in `data/`: `<key>.json` is the board and `<key>.lock` its hashed password. `backups/` keeps a copy from the start of each active day, up to 60, and recap and rewind read from those. To replace a leaked link, stop the server, rename both to a new key, and start it again.
 
 ## Tests
 
