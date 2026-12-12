@@ -100,6 +100,24 @@
   </form>
 </dialog>
 
+<dialog id="pasted">
+  <h2>Pin what you pasted</h2>
+  <p><label>Kind of card
+    <select id="paste-type">
+      <option value="note">Note</option>
+      <option value="person">Person</option>
+      <option value="place">Place</option>
+      <option value="clue">Clue</option>
+      <option value="theory">Theory</option>
+    </select></label></p>
+  <p id="paste-most">That's too many lines to make a card from each. The most is 100.</p>
+  <div class="choices">
+    <button type="button" id="paste-lines" value="lines"></button>
+    <button type="button" value="one">One card</button>
+    <button type="button" value="cancel" class="plain">Cancel</button>
+  </div>
+</dialog>
+
 <dialog id="how">
   <form method="dialog">
     <h2>Working the board</h2>

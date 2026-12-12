@@ -79,14 +79,17 @@ function receive(msg) {
     retry = 500;
     $("offline").hidden = true;
     if (me) ws.send(JSON.stringify({ op: "who", name: me }));
-    waiting.forEach((m) => ws.send(JSON.stringify(m)));
+    waiting.forEach((m) => {
+      ws.send(JSON.stringify(m));
+      if (m.op === "move") noteMoves(m.items);
+    });
     queue = [];
     writingOn = "";
     reportWriting();
   } else if (msg.ev === "put") {
     const store = storeOf(msg.kind);
     const item = msg.item;
-    if (dragging(msg.kind, item.id)) {
+    if (dragging(msg.kind, item.id) || (store.has(item.id) && Date.now() - (lastMoved.get(item.id) || 0) < 3000)) {
       item.x = store.get(item.id).x;
       item.y = store.get(item.id).y;
     }
@@ -138,7 +141,12 @@ function place(items) {
   setPlaces(items);
   for (const [kind, id] of items) if (storeOf(kind).has(id)) kind === "card" ? moveCard(id) : drawArea(id);
 }
+/* When you last moved each thing. Moves aren't echoed back to you, but edits are, and
+   the echo of an edit made just before a move still has the old place in it. */
+const lastMoved = new Map();
+const noteMoves = (items) => items.forEach(([, id]) => lastMoved.set(id, Date.now()));
 function sendPlaces(items) {
+  noteMoves(items);
   for (let i = 0; i < items.length; i += 300) send({ op: "move", items: items.slice(i, i + 300) });
 }
 function shift(items, before = placesOf(items)) {
@@ -1119,6 +1127,59 @@ $("add").addEventListener("click", (e) => {
     p.y += 30;
   }
   addCard(type, p.x - 100, p.y);
+});
+
+/* ---- paste: text on the cork becomes cards ---- */
+const BULLET = /^\s*(?:[-*•–+]\s+(?:\[[ xX]?\]\s+)?|\d{1,3}[.)]\s+|#{1,6}\s+)/;
+const MOST = 100; // cards from one paste
+let mouse = null;
+$("view").addEventListener("pointermove", (e) => (mouse = e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : null));
+$("view").addEventListener("pointerleave", () => (mouse = null));
+/* "Name: what we know" splits there. A long line is text, not a title. */
+function cardFrom(line) {
+  line = line.replace(BULLET, "").trim();
+  const [, title, text] = line.match(/^([^:]{1,60}):\s+(\S.*)$/) || [];
+  return title ? { title, text } : line.length <= 120 ? { title: line, text: "" } : { title: "", text: line };
+}
+function pasteCards(type, list) {
+  const p = mouse ? toWorld(mouse.x, mouse.y) : toWorld(innerWidth / 2 - 100, innerHeight / 3);
+  const x = Math.round(p.x), y = Math.round(p.y);
+  if (list.some((c) => c.text.length > 4000)) toast("That was too long for one card, so the end was left off.");
+  let ids;
+  together(() => {
+    ids = list.map(({ title, text }) => {
+      const id = newId();
+      edit("new", "card", id, { type, title, text: text.slice(0, 4000), x, y });
+      return id;
+    });
+  });
+  // Their heights are only known now. Not a step of its own: undo just removes them.
+  if (ids.length > 1) {
+    const rows = inRows(ids, { l: x, t: y });
+    place(rows);
+    sendPlaces(rows);
+  }
+  choose(ids);
+}
+document.addEventListener("paste", (e) => {
+  if (e.target.closest?.("input, textarea, .editing") || document.querySelector("dialog[open]")) return;
+  const all = (e.clipboardData?.getData("text/plain") || "").replace(/\r\n?/g, "\n").trim();
+  if (!all) return;
+  e.preventDefault();
+  const lines = all.split("\n").filter((l) => l.replace(BULLET, "").trim());
+  if (lines.length < 2) return pasteCards("note", [cardFrom(all)]);
+  const [first, ...rest] = all.split("\n");
+  const whole = first.length <= 120 ? { title: first.trim(), text: rest.join("\n").trim() } : { title: "", text: all };
+  $("paste-lines").textContent = `${lines.length} cards, one per line`;
+  $("paste-lines").hidden = lines.length > MOST;
+  $("paste-most").hidden = lines.length <= MOST;
+  $("pasted").onclick = ({ target: { value } }) => {
+    if (!value) return;
+    $("pasted").close();
+    if (value === "one") pasteCards($("paste-type").value, [whole]);
+    if (value === "lines") pasteCards($("paste-type").value, lines.map(cardFrom));
+  };
+  $("pasted").showModal();
 });
 
 /* ---- colors ---- */
