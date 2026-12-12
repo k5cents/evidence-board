@@ -10,8 +10,10 @@ const HINTS = {
 };
 const cards = new Map();   // id -> card data
 const strings = new Map(); // id -> string data
+const areas = new Map();   // id -> area data
 const els = new Map();     // card id -> its elements
 const knots = new Map();   // string id -> its elements
+const plots = new Map();   // area id -> its elements
 const cam = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 const COLORS = ["red", "blue", "green", "yellow", "purple", "white"];
 const STAMPS = ["confirmed", "ruled out", "dead"];
@@ -23,9 +25,9 @@ let picked = null, group = new Set(), tying = null, openKnot = null, seen = fals
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
 const colorFor = (name) => playerColors[name] || "yellow";
 const colorOf = (item) => item.color || colorFor(item.author);
-const storeOf = (kind) => (kind === "card" ? cards : strings);
-const draw = (kind, id) => (kind === "card" ? drawCard(id) : drawString(id));
-const drop = (kind, id) => (kind === "card" ? dropCard(id) : dropString(id));
+const storeOf = (kind) => ({ card: cards, string: strings, area: areas })[kind];
+const draw = (kind, id) => ({ card: drawCard, string: drawString, area: drawArea })[kind](id);
+const drop = (kind, id) => ({ card: dropCard, string: dropString, area: dropArea })[kind](id);
 const nameOf = (c) => c.title || c.text?.split("\n")[0].slice(0, 60) || `Blank ${c.type}`;
 const make = (tag, cls, parent) => {
   const e = document.createElement(tag);
@@ -61,8 +63,10 @@ function receive(msg) {
     const waiting = queue;
     cards.clear();
     strings.clear();
+    areas.clear();
     Object.values(msg.cards).forEach((c) => cards.set(c.id, c));
     Object.values(msg.strings).forEach((s) => strings.set(s.id, s));
+    Object.values(msg.areas || {}).forEach((a) => areas.set(a.id, a));
     waiting.forEach(applyLocal);
     $("name").textContent = document.title = msg.name;
     playerColors = msg.colors || {};
@@ -132,7 +136,7 @@ function setPlaces(items) {
 }
 function place(items) {
   setPlaces(items);
-  for (const [kind, id] of items) if (storeOf(kind).has(id)) moveCard(id);
+  for (const [kind, id] of items) if (storeOf(kind).has(id)) kind === "card" ? moveCard(id) : drawArea(id);
 }
 function sendPlaces(items) {
   for (let i = 0; i < items.length; i += 300) send({ op: "move", items: items.slice(i, i + 300) });
@@ -227,6 +231,8 @@ function redo() {
 function redrawAll() {
   [...els.keys()].forEach((id) => cards.has(id) || dropCard(id));
   [...knots.keys()].forEach((id) => strings.has(id) || dropString(id));
+  [...plots.keys()].forEach((id) => areas.has(id) || dropArea(id));
+  areas.forEach((_, id) => drawArea(id));
   cards.forEach((_, id) => drawCard(id));
   strings.forEach((_, id) => drawString(id));
   showFresh();
@@ -285,7 +291,7 @@ function drawCard(id) {
   e.pin.dataset.color = colorOf(c);
   e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}`);
   moveCard(id);
-  $("empty").hidden = cards.size > 0;
+  showEmpty();
   relight();
 }
 function moveCard(id) {
@@ -348,9 +354,10 @@ function dropCard(id) {
   if (tying === id) tie(null);
   if (picked === id) picked = null;
   if (group.delete(id)) choose([...group]);
-  $("empty").hidden = cards.size > 0;
+  showEmpty();
   relight();
 }
+const showEmpty = () => ($("empty").hidden = cards.size + areas.size > 0);
 function dropString(id) {
   const e = knots.get(id);
   e?.g.remove();
@@ -361,9 +368,74 @@ function dropString(id) {
   relight();
 }
 
+/* ---- areas: labeled parts of the cork. A card is in one when its pin is ---- */
+function drawArea(id) {
+  const a = areas.get(id);
+  let e = plots.get(id);
+  if (!e) {
+    const box = make("section", "area", $("areas"));
+    const bar = make("div", "area-bar", box);
+    e = { box, title: make("div", "area-title", bar), del: make("button", "area-remove", bar), size: make("div", "area-size", box) };
+    box.dataset.id = id;
+    Object.assign(e.title, { tabIndex: 0, title: "Drag to move the area and everything in it. Right-click for color." });
+    e.title.setAttribute("role", "textbox");
+    e.title.setAttribute("aria-label", "Area name");
+    e.title.dataset.field = "title";
+    e.title.dataset.hint = "Name this area";
+    e.del.textContent = "Remove";
+    e.del.title = "Remove the area and leave its cards";
+    e.size.title = "Drag to resize";
+    plots.set(id, e);
+  }
+  if (!e.title.classList.contains("editing")) {
+    if (e.title.textContent !== a.title) e.title.textContent = a.title;
+  } else if (a.updated_by !== me) takeIn(e.title, a.title);
+  e.box.dataset.color = colorOf(a);
+  Object.assign(e.box.style, { left: `${a.x}px`, top: `${a.y}px`, width: `${a.w}px`, height: `${a.h}px` });
+  showEmpty();
+  relight();
+}
+function dropArea(id) {
+  plots.get(id)?.box.remove();
+  plots.delete(id);
+  areas.delete(id);
+  showEmpty();
+}
+const plotOf = ({ x, y, w, h }) => ({ l: x, t: y, r: x + w, b: y + h });
+const holds = (a, id) => {
+  const p = pinOf(id), b = plotOf(a);
+  return p.x >= b.l && p.x <= b.r && p.y >= b.t && p.y <= b.b;
+};
+const areasOf = (id) => [...areas.values()].filter((a) => holds(a, id));
+/* An area with its cards and any areas wholly inside it. */
+function inside(id) {
+  const a = areas.get(id), out = plotOf(a);
+  const within = [...areas.values()].filter((o) => {
+    const b = plotOf(o);
+    return o !== a && b.l >= out.l && b.t >= out.t && b.r <= out.r && b.b <= out.b && o.w * o.h < a.w * a.h;
+  });
+  return [["area", id], ...within.map((o) => ["area", o.id]), ...[...cards.keys()].filter((c) => holds(a, c)).map((c) => ["card", c])];
+}
+function addArea({ l, t, r, b }) {
+  const id = newId();
+  edit("new", "area", id, { x: Math.round(l), y: Math.round(t), w: Math.round(r - l), h: Math.round(b - t) });
+  startEditing(plots.get(id).title);
+}
+let drawing = false;
+function drawAreas(on) {
+  drawing = on;
+  document.body.classList.toggle("drawing", on);
+  $("new-area").setAttribute("aria-pressed", on);
+}
+$("new-area").onclick = () => {
+  drawAreas(!drawing);
+  if (drawing) toast("Drag on the cork to draw the area.");
+};
+
 /* ---- camera ---- */
 function look() {
   $("world").style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.k})`;
+  $("world").style.setProperty("--grow", Math.max(1, 0.6 / cam.k)); // area names stay readable from afar
   $("view").style.backgroundPosition = `${cam.x}px ${cam.y}px`;
   placePings();
 }
@@ -382,9 +454,10 @@ function boxOf(id) {
 const around = (boxes) => boxes.reduce((a, b) => (
   { l: Math.min(a.l, b.l), t: Math.min(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) }));
 const touching = (a, b, gap = 0) => a.l < b.r + gap && b.l < a.r + gap && a.t < b.b + gap && b.t < a.b + gap;
-function fit(ids = [...cards.keys()]) {
-  if (ids.length) {
-    const b = around(ids.map(boxOf));
+const everything = () => [...[...cards.keys()].map(boxOf), ...[...areas.values()].map(plotOf)];
+function fit(boxes = everything()) {
+  if (boxes.length) {
+    const b = around(boxes);
     const top = 80, bottom = 80, side = 30;
     cam.k = Math.min(1, Math.max(0.15, Math.min((innerWidth - side * 2) / (b.r - b.l), (innerHeight - top - bottom) / (b.b - b.t))));
     cam.x = innerWidth / 2 - ((b.l + b.r) / 2) * cam.k;
@@ -415,9 +488,13 @@ function flyToCard(id) {
 }
 /* After an undo, go to what changed unless some of it is already in sight. */
 function reveal(steps) {
-  const ids = steps.flatMap((s) => (s.op === "move" ? s.items.map((i) => i[1]) : strings.get(s.id)?.from || s.id))
-    .filter((id) => cards.has(id));
-  if (ids.length && !ids.some((id) => onScreen(middleOf(id), 40))) flyToCard(ids[0]);
+  const ids = steps.flatMap((s) => (s.op === "move" ? s.items.map((i) => i[1]) : strings.get(s.id)?.from || s.id));
+  const spots = ids.filter((id) => cards.has(id) || areas.has(id)).map((id) => {
+    const a = areas.get(id);
+    return a ? { x: a.x + a.w / 2, y: a.y + a.h / 2 } : { ...middleOf(id), id };
+  });
+  if (!spots.length || spots.some((p) => onScreen(p, 40))) return;
+  spots[0].id ? flyToCard(spots[0].id) : flyTo(spots[0].x, spots[0].y);
 }
 $("view").addEventListener("wheel", (e) => {
   e.preventDefault();
@@ -441,7 +518,7 @@ let press = null;
 function longPress(id, x, y) {
   endDrag(null);
   navigator.vibrate?.(15);
-  id ? showColors("card", id, x, y) : ping(x, y);
+  areas.has(id) ? showColors("area", id, x, y) : id ? showColors("card", id, x, y) : ping(x, y);
 }
 let drag = null, pinch = null, temp = null, lastSent = 0;
 const dragging = (kind, id) => Boolean(drag?.moved && drag.items?.some((i) => i[0] === kind && i[1] === id));
@@ -476,10 +553,17 @@ $("view").addEventListener("pointerdown", (e) => {
   const pin = e.target.closest(".pin");
   const card = e.target.closest(".card");
   const at = { sx: e.clientX, sy: e.clientY, moved: false, target: e.target, shift: e.shiftKey };
-  if (pin) drag = { mode: "tie", id: pin.dataset.id, ...at };
+  const area = e.target.closest(".area");
+  if (drawing) drag = { mode: "area", ...at };
+  else if (pin) drag = { mode: "tie", id: pin.dataset.id, ...at };
   else if (card) {
     const id = card.dataset.id;
     drag = { mode: "card", id, items: placesOf((group.has(id) ? [...group] : [id]).map((i) => ["card", i])), ...at };
+  } else if (e.target.closest(".area-size")) {
+    const { w, h } = areas.get(area.dataset.id);
+    drag = { mode: "size", id: area.dataset.id, w, h, ...at };
+  } else if (area) {
+    drag = { mode: "move", id: area.dataset.id, items: placesOf(inside(area.dataset.id)), ...at };
   } else if (e.shiftKey) drag = { mode: "box", had: chosen(), ...at };
   else drag = { mode: "pan", x: cam.x, y: cam.y, ...at };
   if (e.pointerType === "touch") press = setTimeout(longPress, 550, drag.id, e.clientX, e.clientY);
@@ -506,7 +590,15 @@ $("view").addEventListener("pointermove", (e) => {
     cam.x = drag.x + dx;
     cam.y = drag.y + dy;
     look();
-  } else if (drag.mode === "card") {
+  } else if (drag.mode === "size") {
+    const a = areas.get(drag.id);
+    if (!a) return (drag = null);
+    a.w = Math.max(120, Math.round(drag.w + dx / cam.k));
+    a.h = Math.max(80, Math.round(drag.h + dy / cam.k));
+    drawArea(drag.id);
+  } else if (drag.mode === "area") {
+    drag.box = drawFrame(drag, e);
+  } else if (drag.items) {
     const there = moved(drag, dx, dy);
     if (!there.length) return (drag = null);
     there.forEach(([kind, id]) => kind === "card" && els.get(id).card.classList.add("held"));
@@ -561,7 +653,11 @@ function endDrag(e) {
   drag = null;
   $("view").classList.remove("panning");
   if (!d) return;
-  if (d.mode === "card") {
+  if (d.mode === "size" && d.moved && areas.has(d.id)) {
+    const { w, h } = areas.get(d.id);
+    edit("put", "area", d.id, { w, h }, { before: { w: d.w, h: d.h } });
+  }
+  if (d.items) {
     d.items.forEach(([, id]) => els.get(id)?.card.classList.remove("held"));
     const there = placesOf(d.items);
     if (d.moved && there.length) shift(there, d.items.filter(([kind, id]) => storeOf(kind).has(id)));
@@ -569,6 +665,13 @@ function endDrag(e) {
   frame?.remove();
   frame = null;
   if (d.mode === "box" && d.moved) return choose(d.hits);
+  if (d.mode === "area") {
+    if (!e) return;
+    drawAreas(false);
+    // A plain click gets a middling one.
+    const { x, y } = toWorld(d.sx, d.sy), b = d.box || { l: x, t: y, r: x + 500, b: y + 350 };
+    return addArea({ ...b, r: Math.max(b.r, b.l + 120), b: Math.max(b.b, b.t + 80) });
+  }
   if (!e) return tie(null);
   if (d.mode === "tie") {
     if (d.moved) cardAt(e) ? join(d.id, cardAt(e)) : offerCard(d.id, e);
@@ -583,7 +686,7 @@ function endDrag(e) {
     }
     pick(d.mode === "card" ? d.id : null);
     if (d.mode === "pan") follow(null);
-    const field = d.target.closest(".title, .text");
+    const field = d.target.closest("[data-field]");
     if (field) startEditing(field);
   }
 }
@@ -606,11 +709,13 @@ $("view").addEventListener("contextmenu", (e) => {
   e.preventDefault();
   const string = e.target.closest("[data-string]");
   const card = e.target.closest(".card, .pin");
-  if (string) showColors("string", string.dataset.string, e.clientX, e.clientY);
+  const area = e.target.closest(".area");
+  if (area) showColors("area", area.dataset.id, e.clientX, e.clientY);
+  else if (string) showColors("string", string.dataset.string, e.clientX, e.clientY);
   else if (card) showColors("card", card.dataset.id, e.clientX, e.clientY);
 });
 $("view").addEventListener("dblclick", (e) => {
-  if (e.altKey || e.target.closest(".card, .pin, button, [data-string]")) return;
+  if (e.altKey || e.target.closest(".card, .pin, .area, button, [data-string]")) return;
   const p = toWorld(e.clientX, e.clientY);
   addCard("note", p.x - 100, p.y - 20);
 });
@@ -624,6 +729,11 @@ $("view").addEventListener("click", (e) => {
   if (pin && e.detail === 0) return tying ? join(tying, pin.dataset.id) : tie(pin.dataset.id);
   const start = e.target.closest(".follow");
   if (start) return follow(start.closest(".card").dataset.id);
+  if (e.target.closest(".area-remove")) {
+    const id = e.target.closest(".area").dataset.id;
+    const entry = edit("del", "area", id);
+    return toast("Area removed. Its cards are still here.", () => reverse(entry, done, undone));
+  }
   if (!remove) return;
   removeCards([remove.closest(".card").dataset.id]);
 });
@@ -652,6 +762,10 @@ $("group").onclick = ({ target }) => {
   const act = target.dataset.act, at = target.getBoundingClientRect();
   if (act === "tidy") shift(inRows(ids));
   if (act === "spread") spread(ids);
+  if (act === "area") {
+    const b = around(ids.map(boxOf));
+    addArea({ l: b.l - 40, t: b.t - 30, r: b.r + 40, b: b.b + 40 });
+  }
   if (act === "style") showColors("card", ids[0], at.left, at.bottom);
   if (act === "remove") removeCards(ids);
   if (act === "clear") choose([]);
@@ -764,7 +878,8 @@ $("stop").onclick = () => follow(null);
 function search(words) {
   const was = hits[hit];
   hits = [...cards.values()]
-    .filter((c) => [c.title, c.text, c.author, c.stamp, HINTS[c.type][0], ...stringsOf(c.id).map((s) => s.label)]
+    .filter((c) => [c.title, c.text, c.author, c.stamp, HINTS[c.type][0], ...stringsOf(c.id).map((s) => s.label),
+      ...areasOf(c.id).map((a) => a.title)]
       .join("\n").toLowerCase().includes(words))
     .sort((a, b) => a.y - b.y || a.x - b.x)
     .map((c) => c.id);
@@ -890,10 +1005,11 @@ addEventListener("resize", placePings);
 
 /* ---- writing on cards ---- */
 let typing = null, writers = {}, writingOn = "";
+const ownerOf = (box) => box?.closest(".card, .area")?.dataset.id;
 /* Runs after focus settles, so going from title to text doesn't flicker. */
 function reportWriting() {
   setTimeout(() => {
-    const id = document.querySelector(".editing")?.closest(".card").dataset.id || "";
+    const id = ownerOf(document.querySelector(".card .editing")) || "";
     if (id === writingOn) return;
     writingOn = id;
     signal({ op: "writing", id });
@@ -919,48 +1035,50 @@ function startEditing(box) {
   getSelection().collapseToEnd();
 }
 function blurEditing() {
-  if (document.activeElement?.closest?.(".card")) document.activeElement.blur();
+  if (document.activeElement?.closest?.(".card, .area")) document.activeElement.blur();
 }
 function saveField(box) {
   clearTimeout(typing);
-  const id = box.closest(".card")?.dataset.id, f = box.dataset.field;
+  const id = ownerOf(box), f = box.dataset.field;
+  const kind = areas.has(id) ? "area" : "card";
   const value = read(box);
   // Only what was typed here: sending an untouched box would undo someone else's change.
-  if (!cards.has(id) || value === box.saved) return;
+  if (!storeOf(kind).has(id) || value === box.saved) return;
   box.saved = value;
   box.savedAt = Date.now();
-  edit("put", "card", id, { [f]: value }, { run: box.run });
+  edit("put", kind, id, { [f]: value }, { run: box.run });
 }
-$("cards").addEventListener("focusin", (e) => e.target.dataset.field && startEditing(e.target));
-$("cards").addEventListener("input", (e) => {
+$("world").addEventListener("focusin", (e) => e.target.dataset.field && startEditing(e.target));
+$("world").addEventListener("input", (e) => {
   clearTimeout(typing);
   typing = setTimeout(saveField, 500, e.target);
 });
-$("cards").addEventListener("focusout", (e) => {
+$("world").addEventListener("focusout", (e) => {
   const box = e.target;
   if (!box.dataset.field) return;
   saveField(box);
   box.classList.remove("editing");
   reportWriting();
   box.contentEditable = "false";
-  const c = cards.get(box.closest(".card")?.dataset.id);
+  const c = cards.get(ownerOf(box)) || areas.get(ownerOf(box));
   if (c) box.textContent = c[box.dataset.field];
 });
-$("cards").addEventListener("keydown", (e) => {
+$("world").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.dataset.field === "title") {
     e.preventDefault();
-    e.target.nextElementSibling.focus();
+    e.target.closest(".area") ? e.target.blur() : e.target.nextElementSibling.focus();
   }
 });
 addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
-    const busy = tying || document.querySelector(".editing, #knot:not([hidden]), #colors:not([hidden]), #maker:not([hidden])");
+    const busy = tying || drawing || document.querySelector(".editing, #knot:not([hidden]), #colors:not([hidden]), #maker:not([hidden])");
     blurEditing();
     closeKnot(true);
     closeColors();
     closeMaker();
     tie(null);
+    drawAreas(false);
     if (busy) return;
     if (group.size) return choose([]);
     closeFinder();
@@ -1032,7 +1150,7 @@ function showColors(kind, id, x, y) {
   if (!storeOf(kind).has(id)) return;
   const ids = kind === "card" && group.has(id) ? [...group] : [id];
   const box = $("colors");
-  $("pin-colors").setAttribute("aria-label", kind === "card" ? "Pin color" : "String color");
+  $("pin-colors").setAttribute("aria-label", { card: "Pin color", string: "String color", area: "Area color" }[kind]);
   swatches($("pin-colors"), kind, ids);
   $("stamps").hidden = kind !== "card";
   if (kind === "card") stampButtons(ids);

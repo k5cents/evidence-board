@@ -33,7 +33,7 @@ TYPES = ("note", "person", "place", "clue", "theory")
 COLORS = ("red", "blue", "green", "yellow", "purple", "white")
 STAMPS = ("confirmed", "ruled out", "dead")
 NO_COLOR = "yellow"  # for names the board has no color for
-MAX_CARDS, MAX_STRINGS = 1000, 3000
+LIMITS = {"card": 1000, "string": 3000, "area": 100}
 MAX_MOVES = 500  # cards in one message
 KEEP_BACKUPS = 60
 CSP = (
@@ -58,6 +58,12 @@ def coord(v):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not abs(v) <= 100_000:
         raise ValueError("bad coordinate")
     return round(v)
+
+
+def size(v):
+    if coord(v) < 40:
+        raise ValueError("too small")
+    return coord(v)
 
 
 def flag(v):
@@ -96,10 +102,12 @@ FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
              "x": coord, "y": coord, "color": color, "stamp": stamp},
     "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
+    "area": {"title": text(120), "x": coord, "y": coord, "w": size, "h": size, "color": color},
 }
 DEFAULTS = {  # an empty color means the author's own
     "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": ""},
     "string": {"label": "", "hunch": False, "color": ""},
+    "area": {"title": "", "x": 0, "y": 0, "w": 500, "h": 350, "color": ""},
 }
 
 
@@ -108,13 +116,14 @@ class Board:
         self.key = key
         self.path = DATA / f"{key}.json"
         self.state = json.loads(self.path.read_text())
+        self.state.setdefault("areas", {})  # boards from before areas
         self.clients = {}  # websocket -> display name
         self.writing = {}  # websocket -> id of the card being written on
         self.trash = {}    # id -> (kind, the card or string, strings cut with it), for undo
         self.saver = None
 
     def items(self, kind):
-        return self.state["cards" if kind == "card" else "strings"]
+        return self.state[kind + "s"]
 
     def apply(self, msg, who):
         """Apply one edit and return the events to broadcast."""
@@ -170,7 +179,7 @@ class Board:
     def _new(self, items, kind, id_, msg, who):
         if id_ in items:
             return []
-        if len(items) >= (MAX_CARDS if kind == "card" else MAX_STRINGS):
+        if len(items) >= LIMITS[kind]:
             raise ValueError("the board is full")
         item = {"id": id_, **DEFAULTS[kind], **self._clean(kind, msg)}
         if kind == "string":
@@ -189,11 +198,11 @@ class Board:
     def _restore(self, id_):
         kind, item, strings = self.trash.pop(id_)
         events = []
-        if kind == "card":
-            self.state["cards"][id_] = item
-            events.append({"ev": "put", "kind": "card", "item": item})
-        else:
+        if kind == "string":
             strings = [item]
+        else:
+            self.items(kind)[id_] = item
+            events.append({"ev": "put", "kind": kind, "item": item})
         for s in strings:
             if self._can_tie(s["from"], s["to"]):
                 self.state["strings"][s["id"]] = s
@@ -212,7 +221,7 @@ class Board:
                 del strings[s["id"]]
                 events.append({"ev": "del", "kind": "string", "id": s["id"]})
         self.trash[id_] = (kind, item, cut)
-        while len(self.trash) > 2 * MAX_CARDS:
+        while len(self.trash) > 2 * LIMITS["card"]:
             del self.trash[next(iter(self.trash))]
         return events
 
@@ -283,6 +292,12 @@ class Board:
             theirs = self.state.get("colors", {}).get(item["author"], NO_COLOR)
             return item.get("color") or theirs
 
+        def holding(card):
+            # A card is in an area when its pin is; the page uses the same rule.
+            x, y = card["x"] + (110 if card["type"] == "theory" else 100), card["y"] + 10
+            return [a["title"] for a in self.state["areas"].values()
+                    if a["title"] and a["x"] <= x <= a["x"] + a["w"] and a["y"] <= y <= a["y"] + a["h"]]
+
         strings = [{**s, "color": shade(s), "from_title": name(s["from"]), "to_title": name(s["to"])}
                    for s in self.state["strings"].values()]
         tied = {i for s in strings for i in (s["from"], s["to"])}
@@ -290,8 +305,9 @@ class Board:
             "board": self.state["name"],
             "exported": now(),
             "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string; "
-                     "'stamp' is the players' verdict.",
-            "cards": [{"stamp": "", **c, "color": shade(c), "loose": c["id"] not in tied} for c in cards.values()],
+                     "'stamp' is the players' verdict; 'areas' are the labeled parts of the board a card is in.",
+            "cards": [{"stamp": "", **c, "color": shade(c), "loose": c["id"] not in tied, "areas": holding(c)}
+                      for c in cards.values()],
             "strings": strings,
         }
 
@@ -504,7 +520,8 @@ def create(name, people, colors=None):
     DATA.mkdir(parents=True, exist_ok=True)
     key = secrets.token_urlsafe(16)
     write(DATA / f"{key}.json",
-          {"name": name, "people": people, "colors": colors or {}, "created": now(), "cards": {}, "strings": {}})
+          {"name": name, "people": people, "colors": colors or {}, "created": now(),
+           "cards": {}, "strings": {}, "areas": {}})
     return key
 
 

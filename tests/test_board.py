@@ -107,6 +107,26 @@ class BoardTest(AioHTTPTestCase):
             await self.until(bob, "error")
         self.assertEqual((await self.export())["cards"][0]["x"], 10)
 
+    async def test_areas(self):
+        key = self.url[3:]
+        live = board.Board(key)
+        del live.state["areas"]  # a board from before areas
+        live.save()
+        live = board.Board(key)
+        live.apply(new(S, "area", title="Vallaki", x=0, y=0, w=300, h=200), "Ann")
+        live.apply(new(A, x=0, y=0), "Ann")
+        live.apply(new(B, x=250, y=0), "Ann")  # its pin is past the edge
+        self.assertEqual([c["areas"] for c in live.export()["cards"]], [["Vallaki"], []])
+        live.apply({"op": "move", "items": [["area", S, 200, 0]]}, "Bob")
+        self.assertEqual([c["areas"] for c in live.export()["cards"]], [[], ["Vallaki"]])
+        live.apply({"op": "del", "kind": "area", "id": S}, "Bob")
+        self.assertEqual((live.state["areas"], len(live.state["cards"])), ({}, 2))
+        live.apply({"op": "restore", "kind": "area", "id": S}, "Bob")
+        self.assertEqual(live.state["areas"][S]["title"], "Vallaki")
+        for bad in (5, -50, "9", 1e9):
+            with self.assertRaises(ValueError):
+                live.apply({"op": "put", "kind": "area", "id": S, "patch": {"w": bad}}, "Ann")
+
     async def test_stamps(self):
         live = board.Board(self.url[3:])
         live.apply(new(A), "Ann")

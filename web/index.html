@@ -10,6 +10,7 @@
 <body>
 <main id="view" aria-label="Evidence board">
   <div id="world">
+    <div id="areas"></div>
     <div id="cards"></div>
     <svg id="lines" aria-hidden="true"></svg>
     <div id="labels"></div>
@@ -41,6 +42,7 @@
     <b id="group-size" role="status"></b>
     <button type="button" data-act="tidy" title="Line them up in rows">Tidy up</button>
     <button type="button" data-act="spread" title="Move overlapping cards apart">Spread out</button>
+    <button type="button" data-act="area" title="Draw a labeled area around them">Put in an area</button>
     <button type="button" data-act="style">Color or stamp</button>
     <button type="button" data-act="remove">Remove</button>
     <button type="button" data-act="clear">Clear</button>
@@ -54,6 +56,7 @@
   <button type="button" data-type="place">Place</button>
   <button type="button" data-type="clue">Clue</button>
   <button type="button" data-type="theory">Theory</button>
+  <button type="button" id="new-area" aria-pressed="false" title="Draw a labeled area on the cork">Area</button>
 </nav>
 <nav id="tools" aria-label="View">
   <button type="button" id="out" aria-label="Zoom out">&minus;</button>
