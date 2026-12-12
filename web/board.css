@@ -7,7 +7,7 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
 body { font: 15px/1.4 var(--type); color: var(--ink); background: var(--iron); }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px var(--iron); }
 
@@ -181,11 +181,30 @@ nav > [aria-pressed=true] { background: var(--paper); color: var(--ink); }
 }
 @media (max-width: 480px) { nav > * { padding: 10px; font-size: 14px; } }
 
+#more { inset: auto 12px 70px auto; margin: 0; padding: 0; width: 260px; background: var(--iron); color: var(--paper); border: 1px solid var(--brass); }
+#more:popover-open { display: grid; }
+#more > * { border: 0; background: none; color: inherit; padding: 10px 14px; text-align: left; text-decoration: none; }
+#more > * + * { border-top: 1px solid #ffffff26; }
+#more > *:hover { background: #ffffff1f; }
+#more small { display: block; font-size: 12px; opacity: .8; }
+
+/* rewind: the past is for looking at */
+#rewind {
+  position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(760px, 94vw);
+  display: flex; align-items: center; gap: 14px; padding: 10px 14px; background: var(--iron); color: var(--paper); border: 1px solid var(--brass);
+}
+#rewind input { flex: 1; min-width: 60px; accent-color: var(--brass); }
+#rewind b { color: var(--brass); min-width: 11.5em; font-size: 14px; }
+#rewind button { border: 1px solid #ffffff4d; background: none; padding: 5px 11px; font-size: 14px; }
+.past #add, .past #tools, .past .foot button, .past .area-remove, .past .area-size { display: none !important; }
+.past #view { filter: sepia(.45); }
+.past .card, .past .title, .past .text, .past .pin, .past .area-title, .past .label { cursor: grab; }
+
 #knot { position: fixed; width: 250px; padding: 12px; background: var(--paper); box-shadow: 0 6px 24px #000a; display: grid; gap: 8px; }
 #knot > label { font-size: 13px; }
 #knot .check { display: flex; gap: 8px; align-items: center; }
 #knot div { display: flex; justify-content: space-between; }
-input:not([type=checkbox]) { width: 100%; font-size: 16px; padding: 7px 9px; border: 1px solid #0007; background: #fff; border-radius: 0; }
+input:not([type=checkbox], [type=range]) { width: 100%; font-size: 16px; padding: 7px 9px; border: 1px solid #0007; background: #fff; border-radius: 0; }
 #knot button, dialog button { border: 1px solid var(--ink); background: var(--ink); color: var(--paper); padding: 7px 12px; }
 #knot #cut { background: none; color: #8d1013; border-color: currentColor; }
 .swatches { display: flex; gap: 6px; }
@@ -221,6 +240,9 @@ dialog h2 { margin: 0; font-size: 20px; }
 dialog p { margin: 4px 0 14px; }
 dialog .plain { background: none; color: inherit; }
 dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-radius: 0; background: #fff; }
+#recap { width: min(620px, 94vw); }
+#recap textarea { width: 100%; font-size: 13px; line-height: 1.45; padding: 10px; border: 1px solid #0007; border-radius: 0; background: #fff; resize: vertical; }
+#recap #recap-size { margin: 4px 0 12px; font-size: 13px; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 #people { display: grid; gap: 8px; margin-bottom: 14px; }
 #people button { padding: 11px; text-align: left; }

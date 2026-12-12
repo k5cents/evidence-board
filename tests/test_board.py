@@ -137,6 +137,22 @@ class BoardTest(AioHTTPTestCase):
         with self.assertRaises(ValueError):
             live.apply({"op": "put", "kind": "card", "id": A, "patch": {"question": "yes"}}, "Ann")
 
+    async def test_earlier_days(self):
+        key = self.url[3:]
+        self.assertEqual(await (await self.client.get(self.url + "/days")).json(), [])
+        live = board.Board(key)
+        live.apply(new(A, title="first"), "Ann")
+        live.save()  # keeps the empty board as today's copy
+        live.apply(new(B, title="second"), "Ann")
+        live.save()
+        (board.DATA / "backups" / f"{key}-notes.json").write_text("{}")
+        [only] = await (await self.client.get(self.url + "/days")).json()
+        self.assertEqual(only["day"], board.now()[:10])
+        was = await (await self.client.get(f"{self.url}/days/{only['day']}")).json()
+        self.assertEqual((was["name"], was["cards"]), ("Case", {}))
+        for path in ("1999-01-01", "notes", "..%2F..", "2026-01-02.json"):
+            self.assertEqual((await self.client.get(f"{self.url}/days/{path}")).status, 404, path)
+
     async def test_stamps(self):
         live = board.Board(self.url[3:])
         live.apply(new(A), "Ann")
@@ -190,7 +206,9 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(page.status, 401)
         self.assertEqual((await self.client.get("/static/unlock.js")).status, 200)
         self.assertNotIn("Case", await page.text())
-        for path in ("/export.json", "/live"):
+        (board.DATA / "backups").mkdir()
+        (board.DATA / "backups" / f"{key}-2026-01-02.json").write_text('{"name": "Case"}')
+        for path in ("/export.json", "/live", "/days", "/days/2026-01-02"):
             self.assertEqual((await self.client.get(self.url + path)).status, 401, path)
 
         bad = await self.client.post(self.url + "/unlock", data={"password": "wrong"})

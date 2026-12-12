@@ -29,6 +29,7 @@ DATA = Path(os.environ.get("BOARD_DATA", "data"))
 WEB = Path(__file__).parent / "web"
 KEY = re.compile(r"[A-Za-z0-9_-]{16,40}")
 ID = re.compile(r"[a-z0-9]{6,24}")
+DAY = re.compile(r"\d{4}-\d\d-\d\d")
 TYPES = ("note", "person", "place", "clue", "theory")
 COLORS = ("red", "blue", "green", "yellow", "purple", "white")
 STAMPS = ("confirmed", "ruled out", "dead")
@@ -234,6 +235,17 @@ class Board:
                 old.unlink()
         write(self.path, self.state)
 
+    def days(self):
+        """The saved copies, oldest first: each is the board as that day's first edit found it."""
+        found = []
+        for path in sorted((DATA / "backups").glob(f"{self.key}-*.json")):
+            day = path.stem[len(self.key) + 1:]
+            if DAY.fullmatch(day):
+                # Copying kept the file's time, which is when the board was last saved before then.
+                at = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                found.append({"day": day, "at": at.isoformat(timespec="seconds")})
+        return found
+
     def save_soon(self):
         async def later():
             await asyncio.sleep(1)
@@ -434,6 +446,18 @@ async def export(request):
         "Content-Disposition": f'attachment; filename="evidence-board-{now()[:10]}.json"'})
 
 
+async def days(request):
+    return web.json_response(find(request).days())
+
+
+async def day(request):
+    board = find(request)
+    path = DATA / "backups" / f"{board.key}-{request.match_info['day']}.json"
+    if not path.is_file():
+        raise web.HTTPNotFound(text="No copy from that day.")
+    return web.FileResponse(path)
+
+
 async def live(request):
     board = find(request)
     if len(board.clients) >= 40:
@@ -513,6 +537,8 @@ def make_app():
         web.post("/b/{key}/unlock", unlock),
         web.get("/b/{key}/live", live),
         web.get("/b/{key}/export.json", export),
+        web.get("/b/{key}/days", days),
+        web.get(r"/b/{key}/days/{day:\d{4}-\d\d-\d\d}", day),
     ])
     return app
 

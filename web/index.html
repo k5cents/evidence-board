@@ -65,9 +65,22 @@
   <button type="button" id="in" aria-label="Zoom in">+</button>
   <button type="button" id="fit">Show all</button>
   <button type="button" id="search" title="Search (/)">Search</button>
-  <a id="export" download>Export</a>
+  <button type="button" popovertarget="more">More</button>
   <button type="button" id="help" aria-label="How to use the board">?</button>
 </nav>
+
+<div id="more" popover>
+  <button type="button" id="open-recap">Recap<small>What changed since an earlier day, as text to share</small></button>
+  <button type="button" id="open-rewind">Rewind<small>See the board as it was</small></button>
+  <a id="export" download>Export<small>Everything, as a JSON file</small></a>
+</div>
+
+<div id="rewind" role="group" aria-label="Rewind" hidden>
+  <button type="button" id="play">Play</button>
+  <input type="range" id="when" min="0" step="1" aria-label="Day">
+  <b id="then"></b>
+  <button type="button" id="leave">Back to the live board</button>
+</div>
 
 <form id="knot" hidden>
   <label for="why">What connects these?</label>
@@ -121,6 +134,16 @@
     <button type="button" value="one">One card</button>
     <button type="button" value="cancel" class="plain">Cancel</button>
   </div>
+</dialog>
+
+<dialog id="recap">
+  <form method="dialog">
+    <h2>Recap</h2>
+    <p><label>Since the board was last left on <select id="since"></select></label></p>
+    <textarea id="recap-text" rows="14" readonly aria-label="Recap"></textarea>
+    <p id="recap-size" role="status"></p>
+    <div class="choices"><button type="button" id="copy-recap">Copy</button><button type="submit" class="plain">Close</button></div>
+  </form>
 </dialog>
 
 <dialog id="how">
