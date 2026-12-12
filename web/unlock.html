@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Evidence board</title>
+<link rel="stylesheet" href="/static/board.css">
+</head>
+<body class="locked">
+<form id="unlock" method="post" action="/b/{{key}}/unlock">
+  <h1>This board is locked</h1>
+  <label for="password">Password</label>
+  <div class="row">
+    <input id="password" name="password" type="password" autocomplete="current-password" maxlength="200" required autofocus>
+    <button type="submit">Open</button>
+  </div>
+  <p role="alert">{{error}}</p>
+</form>
+</body>
+</html>

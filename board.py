@@ -1,0 +1,534 @@
+"""Shared evidence board: cards and red string, live over WebSocket.
+
+A board is one JSON file named after its secret key. Anyone with the link
+/b/<key> can edit, unless the board also has a password. There are no accounts.
+
+    python board.py new "Case name" --people Ann:red,Bob:blue
+    python board.py password [key]
+    python board.py export [key]
+    python board.py serve
+"""
+import argparse
+import asyncio
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from aiohttp import WSMsgType, web
+
+DATA = Path(os.environ.get("BOARD_DATA", "data"))
+WEB = Path(__file__).parent / "web"
+KEY = re.compile(r"[A-Za-z0-9_-]{16,40}")
+ID = re.compile(r"[a-z0-9]{6,24}")
+IMG = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp)")
+TYPES = ("note", "person", "place", "clue", "theory")
+COLORS = ("red", "blue", "green", "yellow", "purple", "white")
+NO_COLOR = "yellow"  # for names the board has no color for
+MAX_CARDS, MAX_STRINGS, MAX_IMAGES = 1000, 3000, 400
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
+KEEP_BACKUPS = 60
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def text(limit):
+    def check(v):
+        if not isinstance(v, str):
+            raise ValueError("expected text")
+        return v[:limit]
+    return check
+
+
+def coord(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not abs(v) <= 100_000:
+        raise ValueError("bad coordinate")
+    return round(v)
+
+
+def flag(v):
+    if not isinstance(v, bool):
+        raise ValueError("expected true or false")
+    return v
+
+
+def matches(rx):
+    def check(v):
+        if not isinstance(v, str) or not rx.fullmatch(v):
+            raise ValueError("bad reference")
+        return v
+    return check
+
+
+def card_type(v):
+    if v not in TYPES:
+        raise ValueError("unknown card type")
+    return v
+
+
+def color(v):
+    if v not in ("", *COLORS):
+        raise ValueError("unknown color")
+    return v
+
+
+def image(v):
+    return v if v == "" else matches(IMG)(v)
+
+
+FIELDS = {
+    "card": {"type": card_type, "title": text(120), "text": text(4000),
+             "x": coord, "y": coord, "img": image, "color": color},
+    "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
+}
+DEFAULTS = {  # an empty color means the author's own
+    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "img": "", "color": ""},
+    "string": {"label": "", "hunch": False, "color": ""},
+}
+
+
+class Board:
+    def __init__(self, key):
+        self.key = key
+        self.path = DATA / f"{key}.json"
+        self.state = json.loads(self.path.read_text())
+        self.clients = {}  # websocket -> display name
+        self.trash = {}    # card id -> (card, its strings), for undo
+        self.saver = None
+
+    def items(self, kind):
+        return self.state["cards" if kind == "card" else "strings"]
+
+    def apply(self, msg, who):
+        """Apply one edit and return the events to broadcast."""
+        op, kind, id_ = msg.get("op"), msg.get("kind"), msg.get("id")
+        if kind not in FIELDS:
+            raise ValueError("unknown kind")
+        matches(ID)(id_)
+        items = self.items(kind)
+        if op == "new":
+            return self._new(items, kind, id_, msg, who)
+        if op == "put":
+            if id_ not in items:
+                return []  # somebody else removed it first
+            patch = self._clean(kind, msg)
+            if kind == "string":
+                patch.pop("from", None)
+                patch.pop("to", None)
+            items[id_].update(patch)
+            # Tidying the layout is not a change of mind, so it is not stamped.
+            if set(patch) - {"x", "y"}:
+                items[id_].update(updated=now(), updated_by=who)
+            return [{"ev": "put", "kind": kind, "item": items[id_]}]
+        if op == "del":
+            return self._delete(items, kind, id_)
+        if op == "restore" and kind == "card" and id_ in self.trash:
+            card, strings = self.trash.pop(id_)
+            self.state["cards"][id_] = card
+            events = [{"ev": "put", "kind": "card", "item": card}]
+            for s in strings:
+                if s["from"] in self.state["cards"] and s["to"] in self.state["cards"]:
+                    self.state["strings"][s["id"]] = s
+                    events.append({"ev": "put", "kind": "string", "item": s})
+            return events
+        return []
+
+    def _clean(self, kind, msg):
+        patch = msg.get("patch")
+        if not isinstance(patch, dict):
+            raise ValueError("missing patch")
+        return {k: FIELDS[kind][k](v) for k, v in patch.items() if k in FIELDS[kind]}
+
+    def _new(self, items, kind, id_, msg, who):
+        if id_ in items:
+            return []
+        if len(items) >= (MAX_CARDS if kind == "card" else MAX_STRINGS):
+            raise ValueError("the board is full")
+        item = {"id": id_, **DEFAULTS[kind], **self._clean(kind, msg)}
+        if kind == "string":
+            a, b = item.get("from"), item.get("to")
+            cards = self.state["cards"]
+            if a == b or a not in cards or b not in cards:
+                return []
+            if any({s["from"], s["to"]} == {a, b} for s in items.values()):
+                return []
+        item.update(author=who, created=now(), updated=now(), updated_by=who)
+        items[id_] = item
+        return [{"ev": "put", "kind": kind, "item": item}]
+
+    def _delete(self, items, kind, id_):
+        item = items.pop(id_, None)
+        if not item:
+            return []
+        events = [{"ev": "del", "kind": kind, "id": id_}]
+        if kind == "card":
+            strings = self.state["strings"]
+            cut = [s for s in strings.values() if id_ in (s["from"], s["to"])]
+            for s in cut:
+                del strings[s["id"]]
+                events.append({"ev": "del", "kind": "string", "id": s["id"]})
+            self.trash[id_] = (item, cut)
+            while len(self.trash) > 100:
+                del self.trash[next(iter(self.trash))]
+        return events
+
+    def save(self):
+        today = DATA / "backups" / f"{self.key}-{now()[:10]}.json"
+        if not today.exists():
+            today.parent.mkdir(exist_ok=True)
+            shutil.copy2(self.path, today)
+            for old in sorted(today.parent.glob(f"{self.key}-*.json"))[:-KEEP_BACKUPS]:
+                old.unlink()
+        write(self.path, self.state)
+
+    def save_soon(self):
+        async def later():
+            await asyncio.sleep(1)
+            self.saver = None
+            self.save()
+        if self.saver is None:
+            self.saver = asyncio.create_task(later())
+
+    async def send(self, event, skip=None):
+        for ws in list(self.clients):
+            if ws is skip:
+                continue
+            try:
+                await asyncio.wait_for(ws.send_json(event), 5)
+            except (ConnectionError, RuntimeError, asyncio.TimeoutError):
+                self.clients.pop(ws, None)
+
+    async def send_people(self):
+        await self.send({"ev": "here", "names": sorted({n for n in self.clients.values() if n})})
+
+    def export(self):
+        """The board as a reader wants it: strings carry the titles they join."""
+        cards = self.state["cards"]
+
+        def name(id_):
+            c = cards[id_]
+            return c["title"] or c["text"][:60] or f"(blank {c['type']})"
+
+        def shade(item):
+            theirs = self.state.get("colors", {}).get(item["author"], NO_COLOR)
+            return item.get("color") or theirs
+
+        strings = [{**s, "color": shade(s), "from_title": name(s["from"]), "to_title": name(s["to"])}
+                   for s in self.state["strings"].values()]
+        tied = {i for s in strings for i in (s["from"], s["to"])}
+        return {
+            "board": self.state["name"],
+            "exported": now(),
+            "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string.",
+            "cards": [{**c, "color": shade(c), "loose": c["id"] not in tied} for c in cards.values()],
+            "strings": strings,
+        }
+
+
+def write(path, state):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1, ensure_ascii=False))
+    tmp.replace(path)
+
+
+# The password lives beside the board, not in it, so it can't reach the page or
+# the export, and the running server can't overwrite a change made from the CLI.
+def lock_path(key):
+    return DATA / f"{key}.lock"
+
+
+def digest(password, salt):
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+def set_password(key, password):
+    path = lock_path(key)
+    if not password:
+        path.unlink(missing_ok=True)
+        return
+    salt = secrets.token_bytes(16)
+    tmp = path.with_suffix(".locktmp")
+    tmp.touch(mode=0o600)
+    tmp.write_text(json.dumps({"salt": salt.hex(), "hash": digest(password, salt).hex()}))
+    tmp.replace(path)
+
+
+def read_lock(key):
+    try:
+        lock = json.loads(lock_path(key).read_text())
+    except FileNotFoundError:
+        return None
+    return bytes.fromhex(lock["salt"]), bytes.fromhex(lock["hash"])
+
+
+def ticket(lock):
+    """Cookie value for an unlocked device. Changing the password voids it."""
+    return hmac.new(lock[1], b"evidence-board", "sha256").hexdigest()
+
+
+BOARDS = web.AppKey("boards", dict)
+MISSES = web.AppKey("misses", dict)  # address -> times of recent wrong passwords
+MAX_MISSES, MISS_WINDOW = 10, 600
+
+
+def unlocked(request, key):
+    lock = read_lock(key)
+    return lock is None or hmac.compare_digest(
+        request.cookies.get("board", "").encode(), ticket(lock).encode())
+
+
+def find(request, guard=True):
+    key = request.match_info["key"]
+    boards = request.app[BOARDS]
+    if key not in boards:
+        if not KEY.fullmatch(key) or not (DATA / f"{key}.json").is_file():
+            raise web.HTTPNotFound(text="No such board. Check the link.")
+        boards[key] = Board(key)
+    if guard and not unlocked(request, key):
+        raise web.HTTPUnauthorized(text="This board needs its password.")
+    return boards[key]
+
+
+def ask(key, status, error=""):
+    html = (WEB / "unlock.html").read_text().replace("{{key}}", key).replace("{{error}}", error)
+    return web.Response(text=html, status=status, content_type="text/html")
+
+
+async def page(request):
+    board = find(request, guard=False)
+    if not unlocked(request, board.key):
+        return ask(board.key, 401)
+    return web.FileResponse(WEB / "index.html")
+
+
+async def back(request):
+    """Reloading after a wrong password lands here."""
+    raise web.HTTPSeeOther(f"/b/{find(request, guard=False).key}")
+
+
+async def unlock(request):
+    board = find(request, guard=False)
+    lock = read_lock(board.key)
+    done = web.HTTPSeeOther(f"/b/{board.key}")
+    if lock is None:
+        raise done
+    # The reverse proxy must set this header itself (Caddy does); see the README.
+    who = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[-1].strip()
+    misses, cutoff = request.app[MISSES], time.monotonic() - MISS_WINDOW
+    for addr in [a for a, times in misses.items() if times[-1] < cutoff]:
+        del misses[addr]
+    recent = [t for t in misses.get(who, []) if t > cutoff]
+    if len(recent) >= MAX_MISSES:
+        return ask(board.key, 429, "Too many tries. Wait ten minutes, then try again.")
+    password = (await request.post()).get("password", "")
+    if not isinstance(password, str):
+        raise web.HTTPBadRequest()
+    # Counted before the slow hash, so parallel guesses can't slip past the limit.
+    misses[who] = recent + [time.monotonic()]
+    guess = await asyncio.to_thread(digest, password[:200], lock[0])
+    if not hmac.compare_digest(guess, lock[1]):
+        return ask(board.key, 401, "That's not it. Check with your DM.")
+    misses.pop(who, None)
+    done.set_cookie("board", ticket(lock), max_age=180 * 86400, path=f"/b/{board.key}",
+                    httponly=True, samesite="Lax",
+                    secure=request.headers.get("X-Forwarded-Proto") == "https")
+    raise done
+
+
+async def asset(request):
+    return web.FileResponse(WEB / request.match_info["name"])
+
+
+async def export(request):
+    board = find(request)
+    body = json.dumps(board.export(), indent=2, ensure_ascii=False)
+    return web.Response(text=body, content_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="evidence-board-{now()[:10]}.json"'})
+
+
+def sniff(b):
+    if b[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "webp"
+    raise web.HTTPUnsupportedMediaType(text="Use a JPEG, PNG or WebP picture.")
+
+
+async def upload(request):
+    board = find(request)
+    body = await request.read()
+    name = f"{hashlib.sha256(body).hexdigest()[:32]}.{sniff(body)}"
+    folder = DATA / "img" / board.key
+    folder.mkdir(parents=True, exist_ok=True)
+    if not (folder / name).exists():
+        if sum(1 for _ in folder.iterdir()) >= MAX_IMAGES:
+            raise web.HTTPInsufficientStorage(text="This board has too many pictures.")
+        (folder / name).write_bytes(body)
+    return web.json_response({"img": name})
+
+
+async def picture(request):
+    board = find(request)
+    name = request.match_info["name"]
+    path = DATA / "img" / board.key / name
+    if not IMG.fullmatch(name) or not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+async def live(request):
+    board = find(request)
+    if len(board.clients) >= 40:
+        raise web.HTTPServiceUnavailable(text="Too many people on this board.")
+    ws = web.WebSocketResponse(heartbeat=25, max_msg_size=32 * 1024)
+    await ws.prepare(request)
+    await ws.send_json({"ev": "state", **board.state})
+    board.clients[ws] = ""
+    try:
+        async for raw in ws:
+            if raw.type != WSMsgType.TEXT:
+                continue
+            try:
+                msg = json.loads(raw.data)
+                if not isinstance(msg, dict):
+                    raise ValueError("bad message")
+                if msg.get("op") == "who":
+                    board.clients[ws] = text(30)(msg.get("name")).strip()
+                    await board.send_people()
+                    continue
+                events = board.apply(msg, board.clients.get(ws) or "Someone")
+            except (ValueError, TypeError) as err:
+                await ws.send_json({"ev": "error", "text": str(err)})
+                continue
+            if events:
+                board.save_soon()
+            # Echoing a drag to the person dragging makes the card jump back.
+            moving = msg.get("op") == "put" and set(msg["patch"]) <= {"x", "y"}
+            for event in events:
+                await board.send(event, skip=ws if moving else None)
+    finally:
+        board.clients.pop(ws, None)
+        await board.send_people()
+    return ws
+
+
+async def harden(request, response):
+    response.headers.setdefault("Cache-Control", "no-cache")
+    response.headers.update({
+        "Content-Security-Policy": CSP,
+        "Referrer-Policy": "no-referrer",  # the link is the password
+        "X-Content-Type-Options": "nosniff",
+        "X-Robots-Tag": "noindex, nofollow",
+    })
+
+
+async def shutdown(app):
+    for board in app[BOARDS].values():
+        for ws in list(board.clients):
+            await ws.close(code=1012)
+        if board.saver:
+            board.saver.cancel()
+            board.save()
+
+
+async def healthz(request):
+    return web.Response(text="ok")
+
+
+async def front(request):
+    return web.Response(text="This board needs its full link.")
+
+
+def make_app():
+    DATA.mkdir(parents=True, exist_ok=True)
+    app = web.Application(client_max_size=MAX_IMAGE_BYTES)
+    app[BOARDS] = {}
+    app[MISSES] = {}
+    app.on_response_prepare.append(harden)
+    app.on_shutdown.append(shutdown)
+    app.add_routes([
+        web.get("/", front),
+        web.get("/healthz", healthz),
+        web.get(r"/static/{name:(?:board\.js|board\.css)}", asset),
+        web.get("/b/{key}", page),
+        web.get("/b/{key}/unlock", back),
+        web.post("/b/{key}/unlock", unlock),
+        web.get("/b/{key}/live", live),
+        web.get("/b/{key}/export.json", export),
+        web.post("/b/{key}/img", upload),
+        web.get("/b/{key}/img/{name}", picture),
+    ])
+    return app
+
+
+def create(name, people, colors=None):
+    DATA.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_urlsafe(16)
+    write(DATA / f"{key}.json",
+          {"name": name, "people": people, "colors": colors or {}, "created": now(), "cards": {}, "strings": {}})
+    return key
+
+
+def pick(key):
+    """The named board, or the only one there is."""
+    keys = [p.stem for p in DATA.glob("*.json")]
+    if key:
+        key = key.rsplit("/", 1)[-1]
+        if key in keys:
+            return key
+        sys.exit("No such board.")
+    if len(keys) != 1:
+        sys.exit(f"There are {len(keys)} boards. Say which key.")
+    return keys[0]
+
+
+def ask_password(key):
+    first = getpass.getpass("New password (leave empty to remove it): ")
+    if first and len(first) < 8:
+        sys.exit("Use at least 8 characters. Nothing changed.")
+    if len(first) > 200:
+        sys.exit("Use at most 200 characters. Nothing changed.")
+    if first != getpass.getpass("Again: "):
+        sys.exit("Those didn't match. Nothing changed.")
+    set_password(key, first)
+    print("Password set." if first else "Password removed.")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = cli.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("serve").add_argument("--port", type=int, default=8780)
+    new = sub.add_parser("new")
+    new.add_argument("name")
+    new.add_argument("--people", default="", help="names offered on first visit, e.g. Ann:red,Bob:blue")
+    for name in ("password", "export"):
+        sub.add_parser(name).add_argument("key", nargs="?")
+    args = cli.parse_args()
+    if args.cmd == "new":
+        pairs = [[x.strip() for x in p.partition(":")[::2]] for p in args.people.split(",") if p.strip()]
+        if bad := [c for _, c in pairs if c and c not in COLORS]:
+            sys.exit(f"Unknown color {bad[0]}. Use one of: {', '.join(COLORS)}.")
+        print("/b/" + create(args.name, [n for n, _ in pairs], {n: c for n, c in pairs if c}))
+    elif args.cmd == "password":
+        ask_password(pick(args.key))
+    elif args.cmd == "export":
+        print(json.dumps(Board(pick(args.key)).export(), indent=2, ensure_ascii=False))
+    else:
+        # No access log: request paths contain the board key.
+        web.run_app(make_app(), port=args.port, access_log=None)

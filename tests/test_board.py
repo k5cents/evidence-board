@@ -1,0 +1,154 @@
+"""Run with: .venv/bin/python -m unittest discover tests"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import board
+from aiohttp.test_utils import AioHTTPTestCase
+
+A, B, S = "aaaaaaaa", "bbbbbbbb", "ssssssss"
+
+
+def new(id_, kind="card", **patch):
+    return {"op": "new", "kind": kind, "id": id_, "patch": patch}
+
+
+class BoardTest(AioHTTPTestCase):
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        board.DATA = Path(self.tmp.name)
+        self.url = "/b/" + board.create("Case", ["Ann"])
+        return board.make_app()
+
+    async def join(self, name):
+        ws = await self.client.ws_connect(self.url + "/live")
+        state = await ws.receive_json()
+        self.assertEqual(state["ev"], "state")
+        await ws.send_json({"op": "who", "name": name})
+        while (await ws.receive_json())["ev"] != "here":
+            pass
+        return ws, state
+
+    async def until(self, ws, ev):
+        while True:
+            msg = await ws.receive_json(timeout=2)
+            if msg["ev"] == ev:
+                return msg
+
+    async def export(self):
+        return await (await self.client.get(self.url + "/export.json")).json()
+
+    async def test_edits_reach_everyone_and_export(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        await ann.send_json(new(A, type="person", title="The butler"))
+        got = await self.until(bob, "put")
+        self.assertEqual((got["item"]["title"], got["item"]["author"]), ("The butler", "Ann"))
+        await bob.send_json(new(B, type="theory", title="He did it"))
+        await bob.send_json(new(S, "string", **{"from": A, "to": B, "label": "why?", "hunch": True}))
+        await self.until(ann, "put")
+        await self.until(ann, "put")
+        out = await self.export()
+        self.assertEqual(out["strings"][0]["from_title"], "The butler")
+        self.assertEqual(out["strings"][0]["to_title"], "He did it")
+        self.assertFalse(any(c["loose"] for c in out["cards"]))
+
+    async def test_removing_a_card_cuts_string_and_undo_brings_both_back(self):
+        ann, _ = await self.join("Ann")
+        for m in (new(A), new(B), new(S, "string", **{"from": A, "to": B})):
+            await ann.send_json(m)
+            await self.until(ann, "put")
+        await ann.send_json({"op": "del", "kind": "card", "id": A})
+        await self.until(ann, "del")
+        await self.until(ann, "del")
+        self.assertEqual((await self.export())["strings"], [])
+        await ann.send_json({"op": "restore", "kind": "card", "id": A})
+        await self.until(ann, "put")
+        await self.until(ann, "put")
+        self.assertEqual(len((await self.export())["strings"]), 1)
+
+    async def test_bad_edits_are_refused(self):
+        ann, _ = await self.join("Ann")
+        for m in (new("../x"), new(A, type="bomb"), new(A, x="1"), new(A, x=float("nan")),
+                  new(A, img="../../etc"), {"op": "new", "kind": "card", "id": A}, [], "x"):
+            await ann.send_json(m)
+            await self.until(ann, "error")
+        self.assertEqual((await self.export())["cards"], [])
+
+    async def test_unknown_keys_and_files(self):
+        for path in ("/b/nope", "/b/" + "x" * 22, "/b/..%2F..%2Fetc", self.url + "/img/x.jpg"):
+            self.assertEqual((await self.client.get(path)).status, 404, path)
+        self.assertEqual((await self.client.post(self.url + "/img", data=b"<svg>")).status, 415)
+
+    async def test_saved_to_disk(self):
+        ann, _ = await self.join("Ann")
+        await ann.send_json(new(A, title="kept"))
+        await self.until(ann, "put")
+        live = self.app[board.BOARDS][self.url[3:]]
+        await live.saver
+        self.assertEqual(board.Board(self.url[3:]).state["cards"][A]["title"], "kept")
+
+    async def test_password_guards_every_route(self):
+        key = self.url[3:]
+        self.assertEqual((await self.client.get(self.url)).status, 200)
+        board.set_password(key, "correct horse")
+        page = await self.client.get(self.url)
+        self.assertEqual(page.status, 401)
+        self.assertNotIn("Case", await page.text())
+        for path in ("/export.json", "/live", "/img/" + "0" * 32 + ".jpg"):
+            self.assertEqual((await self.client.get(self.url + path)).status, 401, path)
+        self.assertEqual((await self.client.post(self.url + "/img", data=b"x")).status, 401)
+
+        bad = await self.client.post(self.url + "/unlock", data={"password": "wrong"})
+        self.assertEqual(bad.status, 401)
+        again = await self.client.get(self.url + "/unlock")
+        self.assertEqual((again.status, again.url.path), (401, self.url))
+        good = await self.client.post(self.url + "/unlock", data={"password": "correct horse"},
+                                      headers={"X-Forwarded-Proto": "https"}, allow_redirects=False)
+        self.assertEqual(good.status, 303)
+        cookie = good.cookies["board"]
+        self.assertTrue(cookie["secure"] and cookie["httponly"])
+        jar = {"Cookie": f"board={cookie.value}"}
+        self.assertEqual((await self.client.get(self.url, headers=jar)).status, 200)
+        ws = await self.client.ws_connect(self.url + "/live", headers=jar)
+        state = await ws.receive_json()
+        self.assertFalse({"salt", "hash", "lock"} & set(state))
+
+        board.set_password(key, "something else")
+        self.assertEqual((await self.client.get(self.url, headers=jar)).status, 401)
+        board.set_password(key, "")
+        self.assertEqual((await self.client.get(self.url)).status, 200)
+
+    async def test_guessing_is_limited(self):
+        board.set_password(self.url[3:], "correct horse")
+        me, other = {"X-Forwarded-For": "1.1.1.1"}, {"X-Forwarded-For": "2.2.2.2"}
+        for _ in range(board.MAX_MISSES):
+            r = await self.client.post(self.url + "/unlock", data={"password": "no"}, headers=me)
+            self.assertEqual(r.status, 401)
+        right = {"password": "correct horse"}
+        r = await self.client.post(self.url + "/unlock", data=right, headers=me)
+        self.assertEqual(r.status, 429)
+        r = await self.client.post(self.url + "/unlock", data=right, headers=other, allow_redirects=False)
+        self.assertEqual(r.status, 303)
+
+    async def test_colors_follow_the_author_until_changed(self):
+        live = board.Board(self.url[3:])
+        live.state["colors"] = {"Ann": "green"}
+        live.apply(new(A), "Ann")
+        live.apply(new(B), "Guest")
+        live.apply(new(S, "string", **{"from": A, "to": B}), "Ann")
+        out = live.export()
+        self.assertEqual([c["color"] for c in out["cards"]], ["green", board.NO_COLOR])
+        self.assertEqual(out["strings"][0]["color"], "green")
+        live.apply({"op": "put", "kind": "string", "id": S, "patch": {"color": "blue"}}, "Guest")
+        self.assertEqual(live.export()["strings"][0]["color"], "blue")
+        self.assertEqual(live.export()["strings"][0]["author"], "Ann")
+        with self.assertRaises(ValueError):
+            live.apply({"op": "put", "kind": "card", "id": A, "patch": {"color": "url(x)"}}, "Ann")
+
+
+if __name__ == "__main__":
+    unittest.main()

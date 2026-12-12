@@ -1,0 +1,10 @@
+services:
+  evidence-board:
+    build: .
+    image: evidence-board:local
+    container_name: evidence-board
+    restart: unless-stopped
+    ports:
+      - "8780:8780"
+    volumes:
+      - ./data:/data

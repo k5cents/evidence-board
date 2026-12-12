@@ -1,0 +1,53 @@
+# evidence-board
+
+A shared corkboard for a tabletop group: cards, photos and colored string, live for everyone with the link. There are no accounts. The link opens the board, and a board can also have one shared password.
+
+The server is one Python file using aiohttp, the page is plain JavaScript, and each board is a JSON file.
+
+## Run it
+
+```bash
+mkdir -p data   # must be writable by uid 1000
+docker compose up -d --build
+docker compose exec evidence-board python board.py new "Case name" --people Ann:red,Bob:blue
+```
+
+The last command prints the board's path, `/b/<key>`. Open it at `http://localhost:8780/b/<key>`. Boards can only be created from the command line.
+
+Without Docker:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python board.py new "Case name" --people Ann:red,Bob:blue
+.venv/bin/python board.py serve
+```
+
+To put it online, run it behind a reverse proxy that handles HTTPS and WebSockets. The proxy must set `X-Forwarded-For` and `X-Forwarded-Proto` itself rather than pass on what the visitor sent. The limit on wrong passwords depends on the first, and the secure cookie on the second. Caddy does this by default:
+
+```
+board.example.com {
+    reverse_proxy localhost:8780
+}
+```
+
+## Use it
+
+- **Cards:** add one from the toolbar, or double-click the cork for a note. Drag to move, click the text to edit.
+- **String:** drag a pin to another card, or tap one pin and then the other card. Click a string to label it, mark it a hunch, or cut it.
+- **Colors:** pins and string take the color of whoever placed them. Right-click one to change it, or long-press a card on a phone. Colors are red, blue, green, yellow, purple and white. Names without one get yellow.
+- **Export:** the Export button downloads JSON. Cards carry their author and edit times (moving a card isn't an edit), strings carry the titles they join, and `loose` marks cards with no string.
+
+## Look after it
+
+Run these with `docker compose exec evidence-board` in front. With more than one board, add its key at the end.
+
+- **`python board.py password`** sets, changes or (if left empty) removes the password. It applies at once. Devices are remembered for 180 days, and changing the password signs them out on their next page load. Restart the container to cut off pages already open. Ten wrong tries from one address means a ten-minute wait.
+- **`python board.py export`** prints the same JSON as the button, without needing the password.
+
+Everything is in `data/`: `<key>.json` is the board, `<key>.lock` its hashed password, and `img/<key>/` its photos. `backups/` keeps a copy from the start of each active day, up to 60. To replace a leaked link, stop the server, rename those three to a new key, and start it again.
+
+## Tests
+
+```bash
+.venv/bin/python -m unittest discover tests
+```

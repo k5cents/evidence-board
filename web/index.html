@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Evidence board</title>
+<link rel="stylesheet" href="/static/board.css">
+</head>
+<body>
+<main id="view" aria-label="Evidence board">
+  <div id="world">
+    <div id="cards"></div>
+    <svg id="lines" aria-hidden="true"></svg>
+    <div id="labels"></div>
+    <div id="pins"></div>
+  </div>
+  <p id="empty" hidden>Nothing pinned yet. Add a card below, or double-click the cork.</p>
+</main>
+
+<header id="plate">
+  <h1 id="name"></h1>
+  <p><span id="here"></span> <button id="me" type="button" title="Change your name"></button></p>
+</header>
+<p id="offline" role="status" hidden>Connection lost. Keep working; changes will send when it's back.</p>
+
+<nav id="add" aria-label="Add a card">
+  <button type="button" data-type="note">Note</button>
+  <button type="button" data-type="person">Person</button>
+  <button type="button" data-type="place">Place</button>
+  <button type="button" data-type="clue">Clue</button>
+  <button type="button" data-type="theory">Theory</button>
+</nav>
+<nav id="tools" aria-label="View">
+  <button type="button" id="out" aria-label="Zoom out">&minus;</button>
+  <button type="button" id="in" aria-label="Zoom in">+</button>
+  <button type="button" id="fit">Show all</button>
+  <a id="export" download>Export</a>
+</nav>
+
+<form id="knot" hidden>
+  <label for="why">What connects these?</label>
+  <input id="why" maxlength="120" autocomplete="off">
+  <label class="check"><input type="checkbox" id="hunch"> Just a hunch</label>
+  <div id="knot-colors" class="swatches" role="group" aria-label="String color"></div>
+  <div><button type="submit">Done</button><button type="button" id="cut">Cut string</button></div>
+</form>
+
+<div id="colors" class="swatches" role="group" hidden></div>
+
+<div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
+
+<dialog id="who">
+  <form method="dialog">
+    <h2>Who's at the board?</h2>
+    <p>Your name goes on the cards you pin.</p>
+    <div id="people"></div>
+    <label for="other">Or type a name</label>
+    <div class="row"><input id="other" maxlength="30" autocomplete="off"><button type="submit">Go</button></div>
+  </form>
+</dialog>
+<input type="file" id="file" accept="image/*" hidden>
+<script src="/static/board.js"></script>
+</body>
+</html>
