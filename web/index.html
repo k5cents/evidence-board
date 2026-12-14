@@ -27,7 +27,6 @@
   <p id="news" hidden><button type="button" id="next-new" title="Go to the next card that changed since you last looked"></button>
     <button type="button" id="all-seen">Mark all seen</button></p>
   <p id="asks" hidden><button type="button" id="next-ask" title="Go to the next card marked as an open question"></button></p>
-  <p id="circled" hidden><button type="button" id="only" aria-pressed="false" title="Hide every other card, just for you"></button></p>
 </header>
 <div id="corner">
   <p id="offline" role="status" hidden>Connection lost. Keep working; changes will send when it's back.</p>
@@ -35,6 +34,10 @@
     <input id="find" aria-label="Search the board" placeholder="Search, then Enter" autocomplete="off" spellcheck="false">
     <span id="count" role="status"></span>
     <button type="button" id="close-finder">Close</button>
+  </div>
+  <div id="filtered" hidden>
+    <span role="status"><b id="filtered-count"></b> <span id="filtered-what"></span></span>
+    <button type="button" id="filter-clear">Show all cards</button>
   </div>
   <div id="trail" hidden>
     <span><span id="trail-what">Following</span> <b id="trail-name"></b></span>
@@ -68,9 +71,18 @@
   <button type="button" id="in" aria-label="Zoom in">+</button>
   <button type="button" id="fit">Show all</button>
   <button type="button" id="search" title="Search (/)">Search</button>
+  <button type="button" id="filter" popovertarget="filters" aria-pressed="false" title="Show only some cards">Filter</button>
   <button type="button" popovertarget="more">More</button>
   <button type="button" id="help" aria-label="How to use the board">?</button>
 </nav>
+
+<div id="filters" popover>
+  <p>Show only these cards, just for you.</p>
+  <h2 id="by-mark">Marked</h2><div id="filter-marks" role="group" aria-labelledby="by-mark"></div>
+  <h2 id="by-type">Category</h2><div id="filter-types" role="group" aria-labelledby="by-type"></div>
+  <h2 id="by-author">Added by</h2><div id="filter-authors" role="group" aria-labelledby="by-author"></div>
+  <button type="button" id="filter-none">Show all cards</button>
+</div>
 
 <div id="more" popover>
   <button type="button" id="open-recap">Recap<small>What changed since an earlier day, as text to share</small></button>
@@ -175,7 +187,7 @@
       <dt>Area</dt><dd>Draw a labeled part of the board; drag its name to move everything in it</dd>
       <dt><kbd>[[</kbd> in a card</dt><dd>Mention another card by its title</dd>
       <dt><kbd>Ctrl V</kbd> on the cork</dt><dd>Turn copied text into cards</dd>
-      <dt>Only important</dt><dd>Hide every card that isn't circled, just for you</dd>
+      <dt>Filter</dt><dd>Show only important cards, open questions, a category or a player's cards, just for you</dd>
       <dt>Follow, on a card</dt><dd>Dim everything it isn't tied to</dd>
       <dt>Alt-click anywhere</dt><dd>Show everyone where to look (Option on a Mac)</dd>
       <dt><kbd>/</kbd></dt><dd>Search; Enter for the next match</dd>

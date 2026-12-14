@@ -21,7 +21,8 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 
 - **Stamps:** confirmed, ruled out or dead. Right-click a card for these, its color and its category.
 - **Open questions:** mark cards you still need to answer, and step through them from the corner.
-- **Important cards:** circle the titles that matter from the right-click menu, and hide the rest with "Only important". Hiding is just for you.
+- **Important cards:** circle the titles that matter, from the right-click menu.
+- **Filter** to important cards, open questions, a category or one player's cards. It only changes your own view.
 - **Search** with `/`, covering titles, text, names, stamps, string labels and areas.
 - **Follow** a card to dim everything it isn't tied to.
 - **How are they connected?** Select two cards to see the shortest string between them.
