@@ -317,52 +317,76 @@ function drawCard(id) {
   e.by.textContent = c.author || "";
   e.pin.dataset.color = colorOf(c);
   e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}${c.question ? ", an open question" : ""}${c.important ? ", important" : ""}`);
-  circle(id);
+  ink(id);
   moveCard(id);
   showEmpty();
   relight();
 }
-/* A pen's circle around an important card's title, or around its text if that's all it has. */
+/* What's drawn on a card in pen: a circle around an important title, and a question mark after an
+   open one. A card with only text has them there instead. Nothing goes past the card's edge. */
 const ruler = make("div", "", document.body); // measures words without the tilt and zoom of the real ones
 ruler.id = "ruler";
 ruler.setAttribute("aria-hidden", "true");
 make("span", "", ruler);
-function circle(id) {
-  const c = cards.get(id), e = els.get(id);
-  if (!c.important) {
-    e.ring?.remove();
-    e.ring = null;
+function ink(id) {
+  const c = cards.get(id), e = els.get(id), words = ruler.firstChild;
+  const said = (f) => (e[f].classList.contains("editing") ? read(e[f]) : c[f]);
+  const field = !said("title").trim() && said("text").trim() ? "text" : "title", box = e[field];
+  for (const f of ["title", "text"]) e[f].style.paddingRight = c.question && f === field ? `${c.important ? 34 : 24}px` : ""; // room for the question mark
+  if (!c.important && !c.question) {
+    e.ink?.remove();
+    e.ink = null;
     return;
   }
-  const field = !c.title.trim() && c.text.trim() ? "text" : "title", box = e[field], words = ruler.firstChild;
   ruler.className = field;
   ruler.dataset.hand = e.card.dataset.hand;
-  ruler.style.width = `${box.offsetWidth}px`;
-  words.textContent = field === "text" ? c.text.replace(MENTION, "$1") : c.title.trim() ? c.title : box.dataset.hint;
-  const x = box.offsetLeft + words.offsetLeft - 10, y = box.offsetTop + words.offsetTop - 4;
-  const d = loop(x, y, words.offsetWidth + 20, words.offsetHeight + 8, id);
-  if (!e.ring) {
-    e.ring = svg("svg", "ring", e.card);
-    e.ring.setAttribute("aria-hidden", "true");
-    svg("path", "", e.ring);
+  ruler.style.width = `${box.clientWidth - (parseFloat(box.style.paddingRight) || 0)}px`;
+  words.textContent = said(field).trim() ? said(field).replace(MENTION, "$1") : box.dataset.hint;
+  const all = words.getBoundingClientRect(), lines = words.getClientRects(), last = lines[lines.length - 1];
+  const x = box.offsetLeft, y = box.offsetTop;
+  if (!e.ink) {
+    e.ink = svg("svg", "ink", e.card);
+    e.ink.setAttribute("aria-hidden", "true");
+    svg("path", "ring", e.ink);
+    svg("path", "ask", e.ink);
   }
-  e.ring.firstChild.setAttribute("d", d);
+  const [ring, ask] = e.ink.children, tall = lines.length > 1, up = tall ? 6 : 4;
+  ring.setAttribute("d", c.important ? loop(x + all.left - 8, y + all.top - up, all.width + 16, all.height + up * 2, tall ? 0.5 : 0.74, id) : "");
+  // Beside the circle if there is one. If not, after the last word and clear of the line above.
+  const [qx, qy, h] = c.important ? [all.right + 14, all.top + (all.height - 33) / 2, 29] : tall ? [last.right + 5, last.top - 1, 23] : [last.right + 5, last.top - 7, 29];
+  ask.setAttribute("d", c.question ? hook(x + qx, y + qy, h, id) : "");
 }
-const circleAll = () => els.forEach((_, id) => cards.has(id) && circle(id));
-document.fonts.addEventListener("loadingdone", circleAll);
-/* One and a bit turns, spiraling in a little so the ends cross. A card always gets the same wobble. */
-function loop(x, y, w, h, seed) {
+const inkAll = () => els.forEach((_, id) => cards.has(id) && ink(id));
+document.fonts.addEventListener("loadingdone", inkAll);
+/* A card always gets the same wobble. */
+function shaky(seed) {
   let s = [...seed].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
-  const wobble = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32) * 2 - 1;
-  const bend = (v) => Math.sign(v) * Math.abs(v) ** 0.74; // squarer than an oval, to clear the corners
-  const steps = 30, from = -2.2 + wobble() * 0.25, p = [];
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32) * 2 - 1;
+}
+/* A smooth line through every point. */
+function stroke(p) {
+  const at = (i) => p[Math.max(0, Math.min(p.length - 1, i))];
+  const near = (a, b, c) => [0, 1].map((k) => (a[k] + (c[k] - b[k]) / 6).toFixed(1)).join(" ");
+  return `M${near(p[0], p[0], p[0])}` + p.slice(1).map((q, i) => `C${near(p[i], at(i - 1), q)} ${near(q, at(i + 2), p[i])} ${near(q, q, q)}`).join("");
+}
+/* A question mark h tall, leaning a little. */
+function hook(x, y, h, seed) {
+  const wobble = shaky(`${seed}?`);
+  const at = ([a, b]) => [x + (a + 0.1 * (1 - b)) * h + wobble() * h * 0.018, y + b * h + wobble() * h * 0.018];
+  const dot = at([0.24, 0.95]);
+  return stroke([[0.02, 0.24], [0.08, 0.08], [0.28, 0], [0.5, 0.07], [0.55, 0.25], [0.42, 0.42], [0.28, 0.54], [0.25, 0.72]].map(at))
+    + stroke([dot, [dot[0] + 0.5, dot[1] + 0.4]]);
+}
+/* One and a bit turns, spiraling in a little so the ends cross. From 1, an oval, the curve gets squarer toward 0. */
+function loop(x, y, w, h, curve, seed) {
+  const wobble = shaky(seed), p = [];
+  const bend = (v) => Math.sign(v) * Math.abs(v) ** curve;
+  const steps = 30, from = -2.2 + wobble() * 0.25;
   for (let i = 0; i <= steps; i++) {
     const t = from + (Math.PI * 2 * 1.09 * i) / steps, size = (1.035 - 0.06 * (i / steps)) / 2;
     p.push([x + w / 2 + bend(Math.cos(t)) * w * size + wobble(), y + h / 2 + bend(Math.sin(t)) * h * size + wobble()]);
   }
-  const at = (i) => p[Math.max(0, Math.min(steps, i))];
-  const near = (a, b, c) => [0, 1].map((k) => (a[k] + (c[k] - b[k]) / 6).toFixed(1)).join(" ");
-  return `M${near(p[0], p[0], p[0])}` + p.slice(1).map((q, i) => `C${near(p[i], at(i - 1), q)} ${near(q, at(i + 2), p[i])} ${near(q, q, q)}`).join("");
+  return stroke(p);
 }
 function moveCard(id) {
   const c = cards.get(id), e = els.get(id);
@@ -928,7 +952,7 @@ function relight() {
   lighting ||= requestAnimationFrame(() => {
     lighting = 0;
     countQuestions();
-    countImportant();
+    showFilter();
     const words = $("finder").hidden ? "" : $("find").value.trim().toLowerCase();
     if (linking) showChain();
     const lit = linking ? new Set(chain(...linking)) : following ? within(following, steps) : words ? search(words) : null;
@@ -1117,29 +1141,72 @@ $("next-ask").onclick = () => {
   if (asked) flyToCard(asked);
 };
 
-/* ---- important cards: circled for everyone. Showing only those is just for you ---- */
-let only = false;
-const shown = (id) => !only || Boolean(cards.get(id)?.important);
-function showOnly(on) {
-  only = on;
-  $("only").setAttribute("aria-pressed", on);
+/* ---- filter: show only some cards, just for you. Rows narrow each other; choices in a row add up ---- */
+const MARKS = { important: "Important", question: "Open questions" };
+const filter = { marks: new Set(), types: new Set(), authors: new Set() };
+const filtering = () => Object.values(filter).some((row) => row.size);
+function shown(id) {
+  const c = cards.get(id), { marks, types, authors } = filter;
+  if (!c) return false;
+  return (!marks.size || [...marks].some((m) => c[m])) && (!types.size || types.has(c.type)) && (!authors.size || authors.has(c.author));
+}
+function clearFilter() {
+  Object.values(filter).forEach((row) => row.clear());
   relight();
 }
 /* Show everything again if any of these would be hidden. */
-const unveil = (ids) => ids.every(shown) || showOnly(false);
-function countImportant() {
-  const n = past ? 0 : [...cards.values()].filter((c) => c.important).length;
-  if (!n && only) showOnly(false);
-  $("circled").hidden = !n;
-  $("only").textContent = `Only important (${n})`;
-  if (!chosen().every(shown)) choose(chosen().filter(shown));
+function unveil(ids) {
+  if (!filtering() || ids.every(shown)) return;
+  clearFilter();
+  toast("Filter cleared, to show a card it was hiding.");
 }
-$("only").onclick = () => {
+function showFilter() {
+  const on = filtering();
+  $("filter").setAttribute("aria-pressed", on);
+  $("filtered").hidden = !on;
+  if (on) {
+    $("filtered-count").textContent = `${[...cards.keys()].filter(shown).length} of ${cards.size} cards`;
+    const names = [[...filter.marks].map((m) => MARKS[m]), [...filter.types].map((t) => HINTS[t][0]), [...filter.authors]];
+    $("filtered-what").textContent = names.filter((row) => row.length).map((row) => row.join(" or ")).join(", ");
+    if (!chosen().every(shown)) choose(chosen().filter(shown));
+  }
+  if ($("filters").matches(":popover-open")) fillFilter();
+}
+function fillFilter() {
+  const all = [...cards.values()], had = document.activeElement?.dataset.pick;
+  const authors = [...new Set([...all.map((c) => c.author), ...filter.authors])].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const rows = {
+    marks: Object.entries(MARKS).map(([m, name]) => [m, name, all.filter((c) => c[m]).length]),
+    types: Object.entries(HINTS).map(([t, [name]]) => [t, name, all.filter((c) => c.type === t).length]),
+    authors: authors.map((a) => [a, a, all.filter((c) => c.author === a).length]),
+  };
+  for (const [row, choices] of Object.entries(rows)) {
+    $(`filter-${row}`).replaceChildren(...choices.map(([value, name, n]) => {
+      const b = make("button", "");
+      b.textContent = `${name} ${n}`;
+      b.setAttribute("aria-label", `${name}, ${n} card${n === 1 ? "" : "s"}`);
+      b.dataset.pick = `${row} ${value}`;
+      if (row === "authors") b.dataset.color = colorFor(value);
+      b.setAttribute("aria-pressed", filter[row].has(value));
+      b.disabled = !n && !filter[row].has(value);
+      b.onclick = () => {
+        filter[row].delete(value) || filter[row].add(value);
+        relight();
+      };
+      return b;
+    }));
+  }
+  $("filter-none").disabled = !filtering();
+  if (had) [...$("filters").querySelectorAll("button")].find((b) => b.dataset.pick === had)?.focus();
+}
+$("filters").addEventListener("beforetoggle", (e) => {
+  if (e.newState !== "open") return;
   blurEditing();
   closeKnot(true);
   tie(null);
-  showOnly(!only);
-};
+  fillFilter();
+});
+$("filter-none").onclick = $("filter-clear").onclick = clearFilter;
 function cardActions(ids) {
   const marked = ids.every((id) => cards.get(id).important);
   const open = ids.every((id) => cards.get(id).question);
@@ -1353,6 +1420,7 @@ $("world").addEventListener("focusin", (e) => e.target.dataset.field && startEdi
 $("world").addEventListener("input", (e) => {
   clearTimeout(typing);
   typing = setTimeout(saveField, 500, e.target);
+  if (cards.has(ownerOf(e.target))) ink(ownerOf(e.target));
   if (e.target.dataset.field === "text") offerMentions(e.target);
 });
 $("world").addEventListener("focusout", (e) => {
@@ -1715,7 +1783,7 @@ async function rewind() {
   drawAreas(false);
   choose([]);
   $("toast").hidden = true; // its Undo would do nothing here
-  showOnly(false);
+  clearFilter();
   past = { cards: new Map(cards), strings: new Map(strings), areas: new Map(areas) };
   document.body.classList.add("past");
   $("rewind").hidden = false;
@@ -1802,7 +1870,7 @@ function offerNames(names) {
 function setHand(name, hand) {
   playerHands[name] = hand;
   cards.forEach((c, id) => { if (c.author === name) els.get(id).card.dataset.hand = hand; });
-  circleAll();
+  inkAll();
   offerHands();
 }
 function offerHands() {
@@ -1830,7 +1898,7 @@ $("plain").checked = localStorage.getItem("board-plain") === "yes";
 $("plain").onchange = () => {
   document.body.classList.toggle("plain", $("plain").checked);
   localStorage.setItem("board-plain", $("plain").checked ? "yes" : "");
-  circleAll();
+  inkAll();
 };
 $("plain").onchange();
 
