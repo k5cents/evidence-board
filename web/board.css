@@ -24,7 +24,8 @@ button { cursor: pointer; }
 #view.panning { cursor: grabbing; }
 #world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 #areas, #cards, #labels, #pins, #lines { position: absolute; left: 0; top: 0; }
-#cards { z-index: 1; } #lines { z-index: 2; } #labels { z-index: 3; } #pins { z-index: 4; }
+/* #cards has no z-index of its own, so one picked card can rise above the string and still sit under the pins */
+#lines { z-index: 2; } #labels { z-index: 3; } #pins { z-index: 4; }
 #lines { width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 #empty {
   position: absolute; inset: auto 0 45%; margin: auto; width: fit-content; max-width: 80vw;
@@ -74,7 +75,7 @@ button { cursor: pointer; }
   box-shadow: 0 1px 1px #0005, 3px 6px 10px #0006; transform: rotate(var(--tilt)); transform-origin: 50% 10px;
   cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none;
 }
-.card.held { cursor: grabbing; box-shadow: 0 2px 2px #0004, 8px 16px 22px #0007; z-index: 5; }
+.card.held { cursor: grabbing; box-shadow: 0 2px 2px #0004, 8px 16px 22px #0007; z-index: 1; }
 .card.picked, .card:focus-within { z-index: 4; transform: none; }
 .card.chosen { outline: 3px solid #fff; outline-offset: 3px; }
 .card.target { outline: 3px solid var(--string); outline-offset: 3px; }
