@@ -30,7 +30,7 @@ WEB = Path(__file__).parent / "web"
 KEY = re.compile(r"[A-Za-z0-9_-]{16,40}")
 ID = re.compile(r"[a-z0-9]{6,24}")
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
-TYPES = ("note", "person", "place", "clue", "theory")
+TYPES = ("note", "person", "group", "place", "clue", "theory")
 COLORS = ("red", "blue", "green", "yellow", "purple", "white")
 HANDS = ("draft", "quick", "pen", "script", "slant", "marker", "machine", "book")  # web/fonts
 STAMPS = ("confirmed", "ruled out", "dead")
@@ -109,12 +109,13 @@ def stamp(v):
 
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
-             "x": coord, "y": coord, "color": color, "stamp": stamp, "question": flag},
+             "x": coord, "y": coord, "color": color, "stamp": stamp, "question": flag, "important": flag},
     "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
     "area": {"title": text(120), "x": coord, "y": coord, "w": size, "h": size, "color": color},
 }
 DEFAULTS = {  # an empty color means the author's own
-    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": "", "question": False},
+    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": "", "question": False,
+             "important": False},
     "string": {"label": "", "hunch": False, "color": ""},
     "area": {"title": "", "x": 0, "y": 0, "w": 500, "h": 350, "color": ""},
 }
@@ -338,8 +339,10 @@ class Board:
             "exported": now(),
             "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string; "
                      "'stamp' is the players' verdict; 'question' marks what they still want answered; "
+                     "'important' is what they circled; "
                      "'areas' are the labeled parts of the board a card is in.",
-            "cards": [{"stamp": "", "question": False, **c, "color": shade(c), "loose": c["id"] not in tied, "areas": holding(c)}
+            "cards": [{"stamp": "", "question": False, "important": False, **c, "color": shade(c), "loose": c["id"] not in tied,
+                       "areas": holding(c)}
                       for c in cards.values()],
             "strings": strings,
         }
