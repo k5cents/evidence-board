@@ -27,6 +27,7 @@
   <p id="news" hidden><button type="button" id="next-new" title="Go to the next card that changed since you last looked"></button>
     <button type="button" id="all-seen">Mark all seen</button></p>
   <p id="asks" hidden><button type="button" id="next-ask" title="Go to the next card marked as an open question"></button></p>
+  <p id="circled" hidden><button type="button" id="only" aria-pressed="false" title="Hide every other card, just for you"></button></p>
 </header>
 <div id="corner">
   <p id="offline" role="status" hidden>Connection lost. Keep working; changes will send when it's back.</p>
@@ -46,7 +47,7 @@
     <button type="button" data-act="spread" title="Move overlapping cards apart">Spread out</button>
     <button type="button" data-act="area" title="Draw a labeled area around them">Put in an area</button>
     <button type="button" data-act="connect" title="Show the string between them">How are they connected?</button>
-    <button type="button" data-act="style">Color, stamp or question</button>
+    <button type="button" data-act="style">Category, color or stamp</button>
     <button type="button" data-act="remove">Remove</button>
     <button type="button" data-act="clear">Clear</button>
   </div>
@@ -56,6 +57,7 @@
 <nav id="add" aria-label="Add a card">
   <button type="button" data-type="note">Note</button>
   <button type="button" data-type="person">Person</button>
+  <button type="button" data-type="group">Group</button>
   <button type="button" data-type="place">Place</button>
   <button type="button" data-type="clue">Clue</button>
   <button type="button" data-type="theory">Theory</button>
@@ -92,6 +94,7 @@
 </form>
 
 <div id="colors" hidden>
+  <div id="types" role="group" aria-label="Category"></div>
   <div id="pin-colors" class="swatches" role="group"></div>
   <div id="stamps" role="group" aria-label="Stamp"></div>
   <div id="card-acts" role="group" aria-label="Card"></div>
@@ -100,6 +103,7 @@
 <div id="maker" role="group" aria-label="What's on the end of this string?" hidden>
   <button type="button" data-type="note">Note</button>
   <button type="button" data-type="person">Person</button>
+  <button type="button" data-type="group">Group</button>
   <button type="button" data-type="place">Place</button>
   <button type="button" data-type="clue">Clue</button>
   <button type="button" data-type="theory">Theory</button>
@@ -135,6 +139,7 @@
     <select id="paste-type">
       <option value="note">Note</option>
       <option value="person">Person</option>
+      <option value="group">Group</option>
       <option value="place">Place</option>
       <option value="clue">Clue</option>
       <option value="theory">Theory</option>
@@ -164,11 +169,13 @@
       <dt>Double-click the cork</dt><dd>New note</dd>
       <dt>Drag a pin to a card</dt><dd>Tie them together</dd>
       <dt>Drag a pin to the cork</dt><dd>New card, already tied</dd>
-      <dt>Right-click a card</dt><dd>Color it, stamp it, mark it an open question, or copy a link to it</dd>
+      <dt>Right-click a card</dt><dd>Change its category, color it, stamp it, mark it important or an open question, or copy a link to it</dd>
+      <dt>Click a card's category</dt><dd>Change it, say from Person to Group</dd>
       <dt>Shift-drag, or Shift-click</dt><dd>Select several cards, to move, tidy, stamp or remove together</dd>
       <dt>Area</dt><dd>Draw a labeled part of the board; drag its name to move everything in it</dd>
       <dt><kbd>[[</kbd> in a card</dt><dd>Mention another card by its title</dd>
       <dt><kbd>Ctrl V</kbd> on the cork</dt><dd>Turn copied text into cards</dd>
+      <dt>Only important</dt><dd>Hide every card that isn't circled, just for you</dd>
       <dt>Follow, on a card</dt><dd>Dim everything it isn't tied to</dd>
       <dt>Alt-click anywhere</dt><dd>Show everyone where to look (Option on a Mac)</dd>
       <dt><kbd>/</kbd></dt><dd>Search; Enter for the next match</dd>

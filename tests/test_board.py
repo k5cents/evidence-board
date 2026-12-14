@@ -56,6 +56,16 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(out["strings"][0]["to_title"], "He did it")
         self.assertFalse(any(c["loose"] for c in out["cards"]))
 
+    async def test_a_card_can_change_category(self):
+        live = board.Board(self.url[3:])
+        live.apply(new(A, type="person", title="The Vistani"), "Ann")
+        for type_ in board.TYPES:
+            live.apply({"op": "put", "kind": "card", "id": A, "patch": {"type": type_}}, "Bob")
+            card = live.state["cards"][A]
+            self.assertEqual((card["type"], card["title"], card["author"]), (type_, "The Vistani", "Ann"))
+        with self.assertRaises(ValueError):
+            live.apply({"op": "put", "kind": "card", "id": A, "patch": {"type": "crowd"}}, "Bob")
+
     async def test_removing_a_card_cuts_string_and_undo_brings_both_back(self):
         ann, _ = await self.join("Ann")
         for m in (new(A), new(B), new(S, "string", **{"from": A, "to": B})):
@@ -126,6 +136,16 @@ class BoardTest(AioHTTPTestCase):
         for bad in (5, -50, "9", 1e9):
             with self.assertRaises(ValueError):
                 live.apply({"op": "put", "kind": "area", "id": S, "patch": {"w": bad}}, "Ann")
+
+    async def test_important_cards(self):
+        live = board.Board(self.url[3:])
+        live.apply(new(A), "Ann")
+        del live.state["cards"][A]["important"]  # a board from before important cards
+        self.assertIs(live.export()["cards"][0]["important"], False)
+        live.apply({"op": "put", "kind": "card", "id": A, "patch": {"important": True}}, "Bob")
+        self.assertIs(live.export()["cards"][0]["important"], True)
+        with self.assertRaises(ValueError):
+            live.apply({"op": "put", "kind": "card", "id": A, "patch": {"important": 1}}, "Ann")
 
     async def test_open_questions(self):
         live = board.Board(self.url[3:])

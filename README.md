@@ -10,7 +10,7 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 
 **Build the board**
 
-- **Cards** for notes, people, places, clues and theories. Double-click the cork for a quick note.
+- **Cards** for notes, people, groups, places, clues and theories. Double-click the cork for a quick note. Click a card's category, in its top corner, to change it.
 - **String:** drag from one pin to another, then label it or mark it a hunch. Drag to empty cork for a new card that's already tied.
 - **Paste** text onto the cork to make one card, or a card per line.
 - **Areas:** labeled parts of the board that carry their cards when you drag the name.
@@ -19,8 +19,9 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 
 **Work the case**
 
-- **Stamps:** confirmed, ruled out or dead. Right-click a card for these and its color.
+- **Stamps:** confirmed, ruled out or dead. Right-click a card for these, its color and its category.
 - **Open questions:** mark cards you still need to answer, and step through them from the corner.
+- **Important cards:** circle the titles that matter from the right-click menu, and hide the rest with "Only important". Hiding is just for you.
 - **Search** with `/`, covering titles, text, names, stamps, string labels and areas.
 - **Follow** a card to dim everything it isn't tied to.
 - **How are they connected?** Select two cards to see the shortest string between them.
