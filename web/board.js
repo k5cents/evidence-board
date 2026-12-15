@@ -294,15 +294,13 @@ function buildCard(id) {
     box.dataset.field = f;
     if (f === "text") box.setAttribute("aria-multiline", "true");
   }
-  e.ear = make("button", "ear", card);
-  e.ear.title = "Open the pad behind this card";
+  e.ear = make("button", "ear", card); // the corner turns down once the pad has words on it
+  e.ear.title = "Open the pad behind this card (P)";
+  e.ear.setAttribute("aria-label", "Open the pad");
   e.tape = make("div", "tape", card);
   e.tape.style.setProperty("--tape", `${(h % 9) - 4}deg`);
   const foot = make("div", "foot", card);
   e.by = make("span", "by", foot);
-  e.pad = make("button", "open-pad", foot);
-  e.pad.textContent = "Pad";
-  e.pad.title = "Longer notes behind this card (P)";
   e.add = make("button", "add-note", foot);
   e.add.textContent = "+ Note";
   e.add.title = "Tape a note under this card";
@@ -347,7 +345,7 @@ function drawCard(id) {
   e.text.setAttribute("aria-label", e.text.dataset.hint);
   e.pin.hidden = Boolean(on);
   e.follow.hidden = Boolean(on);
-  e.pad.hidden = Boolean(on);
+  e.ear.hidden = Boolean(on); // a taped note has no pad of its own
   if (id === padOn) $("pad-card").textContent = nameOf(c);
   for (const f of ["title", "text"]) {
     if (!e[f].classList.contains("editing")) {
@@ -904,7 +902,7 @@ $("view").addEventListener("dblclick", (e) => {
   addCard("note", p.x - 100, p.y - 20);
 });
 $("view").addEventListener("click", (e) => {
-  const opening = !e.altKey && e.target.closest(".open-pad, .ear");
+  const opening = !e.altKey && e.target.closest(".ear");
   if (opening) return openPad(opening.closest(".card").dataset.id, padPage, true);
   if (past || e.altKey) return; // that was a ping
   const remove = e.target.closest(".remove");

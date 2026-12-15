@@ -11,7 +11,7 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 **Build the board**
 
 - **Cards** for notes, people, groups, places, clues and theories. Double-click the cork for a quick note. Click a card's category, in its top corner, to change it.
-- **Pads:** open a legal pad beside any card for what won't fit on it. The **Party** page is shared, and everyone can write on it at once, with each player's cursor in their color and their words in their handwriting. The **Only mine** page is for each player alone and needs their [personal link](#personal-links). A card with words on its pad has a corner turned down.
+- **Pads:** click a card's top-right corner, or press `P`, to open a legal pad beside it for what won't fit on the card. The **Party** page is shared, and everyone can write on it at once, with each player's cursor in their color and their words in their handwriting. The **Only mine** page is for each player alone and needs their [personal link](#personal-links). A card with words on its pad has a corner turned down.
 - **Notes:** tape a note under any card, yours or another player's, to add what you've learned since without rewriting it. Notes hang under the card in the writer's handwriting and move with it. Drag one away to make it a card of its own.
 - **String:** drag from one pin to another, then label it or mark it a hunch. Drag to empty cork for a new card that's already tied.
 - **Paste** text onto the cork to make one card, or a card per line.
