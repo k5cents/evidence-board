@@ -5,14 +5,35 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import base64
+import json
+
 import board
 from aiohttp.test_utils import AioHTTPTestCase
+from pycrdt import Doc, Text
 
 A, B, S = "aaaaaaaa", "bbbbbbbb", "ssssssss"
 
 
 def new(id_, kind="card", **patch):
     return {"op": "new", "kind": kind, "id": id_, "patch": patch}
+
+
+def typed(words, after=None):
+    """A Yjs edit that adds words at the end, as a browser's pad would send it."""
+    doc = Doc()
+    pad = doc.get("pad", type=Text)
+    if after:
+        doc.apply_update(base64.b64decode(after))
+    before = doc.get_state()
+    pad += words
+    return base64.b64encode(doc.get_update(before)).decode()
+
+
+def words(update):
+    doc = Doc()
+    doc.apply_update(base64.b64decode(update))
+    return str(doc.get("pad", type=Text))
 
 
 class BoardTest(AioHTTPTestCase):
@@ -23,8 +44,9 @@ class BoardTest(AioHTTPTestCase):
         self.url = "/b/" + board.create("Case", ["Ann"])
         return board.make_app()
 
-    async def join(self, name):
-        ws = await self.client.ws_connect(self.url + "/live")
+    async def join(self, name, link=""):
+        token = link.rsplit("/", 1)[-1]
+        ws = await self.client.ws_connect(self.url + "/live", headers={"Cookie": f"me={token}"} if token else None)
         state = await ws.receive_json()
         self.assertEqual(state["ev"], "state")
         await ws.send_json({"op": "who", "name": name})
@@ -342,6 +364,132 @@ class BoardTest(AioHTTPTestCase):
             self.assertEqual((r.status, r.headers["Content-Type"]), (200, "font/woff2"))
             self.assertEqual((await r.read())[:4], b"wOF2")
         self.assertEqual((await self.client.get("/static/fonts/OFL.woff2")).status, 404)
+
+    async def test_a_personal_link_leaves_a_cookie_and_a_new_one_replaces_it(self):
+        key = self.url[3:]
+        first = board.issue_link(key, "Ann")
+        r = await self.client.get(first, allow_redirects=False)
+        self.assertEqual((r.status, r.headers["Location"]), (303, self.url))
+        self.assertIn("HttpOnly", r.headers["Set-Cookie"])
+        self.assertIn(f"Path={self.url}", r.headers["Set-Cookie"])
+        self.assertEqual(board.holder(key, first.rsplit("/", 1)[-1]), "Ann")
+        board.issue_link(key, "Ann")
+        self.assertEqual((await self.client.get(first, allow_redirects=False)).status, 404)
+        self.assertEqual(board.holder(key, first.rsplit("/", 1)[-1]), "")
+        self.assertNotIn("Ann", (await self.client.get(self.url + "/export.json")).headers.get("Set-Cookie", ""))
+
+    async def test_a_personal_link_settles_your_name(self):
+        link = board.issue_link(self.url[3:], "Ann")
+        ann, state = await self.join("Bob", link)
+        self.assertEqual(state["you"], "Ann")
+        await ann.send_json(new(A, title="Mine"))
+        self.assertEqual((await self.until(ann, "put"))["item"]["author"], "Ann")
+        _, state = await self.join("Ann")
+        self.assertEqual(state["you"], "")
+
+    async def test_the_party_pad_is_shared_as_you_type(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        await ann.send_json(new(A, title="The letter"))
+        await self.until(bob, "put")
+        for ws in (ann, bob):
+            await ws.send_json({"op": "pad", "page": "party", "id": A})
+            self.assertEqual(words((await self.until(ws, "pad"))["update"]), "")
+        edit = typed("Signed by Kolyan.")
+        await ann.send_json({"op": "pad-edit", "update": edit})
+        got = await self.until(bob, "pad-edit")
+        self.assertEqual((got["page"], got["id"], words(got["update"])), ("party", A, "Signed by Kolyan."))
+        await bob.send_json({"op": "pad-aware", "update": base64.b64encode(b"cursor").decode()})
+        self.assertEqual((await self.until(ann, "pad-aware"))["update"], base64.b64encode(b"cursor").decode())
+        news = await self.until(bob, "pads")
+        self.assertEqual(news["pads"][A]["text"], "Signed by Kolyan.")
+        self.assertEqual(news["pads"][A]["by"], "Ann")
+        self.assertEqual((await self.export())["cards"][0]["pad"], "Signed by Kolyan.")
+        # Someone who opens it later gets it all, and so does the next server.
+        cat, _ = await self.join("Cat")
+        await cat.send_json({"op": "pad", "page": "party", "id": A})
+        self.assertEqual(words((await self.until(cat, "pad"))["update"]), "Signed by Kolyan.")
+        again = board.Board(self.url[3:])
+        self.assertEqual(str(again.pad(board.PARTY, A).get("pad", type=Text)), "Signed by Kolyan.")
+
+    async def test_signed_words_keep_their_writer_and_read_as_plain_text(self):
+        ann, _ = await self.join("Ann")
+        await ann.send_json(new(A))
+        await self.until(ann, "put")
+        await ann.send_json({"op": "pad", "page": "party", "id": A})
+        await self.until(ann, "pad")
+        doc = Doc()
+        pad = doc.get("pad", type=Text)
+        pad.insert(0, "Ann's line. ", {"by": "Ann"})
+        pad.insert(len(pad), "Bob's line.", {"by": "Bob"})
+        await ann.send_json({"op": "pad-edit", "update": base64.b64encode(doc.get_update()).decode()})
+        self.assertEqual((await self.until(ann, "pads"))["pads"][A]["text"], "Ann's line. Bob's line.")  # sent once saved
+        live = self.app[board.BOARDS][self.url[3:]]
+        self.assertEqual(live.pad(board.PARTY, A).get("pad", type=Text).diff(),
+                         [("Ann's line. ", {"by": "Ann"}), ("Bob's line.", {"by": "Bob"})])
+        for out in (await self.export(), board.Board(self.url[3:]).export()):  # the page's, and the command line's
+            card = out["cards"][0]
+            self.assertEqual(card["pad"], "Ann's line. Bob's line.")
+            self.assertEqual(card["pad_by"], [{"by": "Ann", "text": "Ann's line. "}, {"by": "Bob", "text": "Bob's line."}])
+            self.assertTrue(card["pad_updated"] >= card["updated"])
+
+    async def test_what_you_wrote_offline_merges_when_you_come_back(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        await ann.send_json(new(A))
+        await self.until(bob, "put")
+        await bob.send_json({"op": "pad", "page": "party", "id": A})
+        await self.until(bob, "pad")
+        await ann.send_json({"op": "pad", "page": "party", "id": A, "update": typed("Written away.")})
+        self.assertEqual(words((await self.until(ann, "pad"))["update"]), "Written away.")
+        self.assertEqual(words((await self.until(bob, "pad-edit"))["update"]), "Written away.")
+
+    async def test_your_own_pad_needs_your_link_and_reaches_only_you(self):
+        key = self.url[3:]
+        ann_link, bob_link = board.issue_link(key, "Ann"), board.issue_link(key, "Bob")
+        ann, _ = await self.join("Ann", ann_link)
+        ann2, _ = await self.join("Ann", ann_link)  # her phone
+        bob, _ = await self.join("Bob", bob_link)
+        guest, _ = await self.join("Ann")  # says she's Ann, without the link
+        await ann.send_json(new(A))
+        await self.until(guest, "put")
+        await guest.send_json({"op": "pad", "page": "mine", "id": A})
+        self.assertIn("personal link", (await self.until(guest, "error"))["text"])
+        for ws in (ann, ann2, bob):
+            await ws.send_json({"op": "pad", "page": "mine", "id": A})
+            await self.until(ws, "pad")
+        await ann.send_json({"op": "pad-edit", "update": typed("Ireena is the one.")})
+        got = await self.until(ann2, "pad-edit")
+        self.assertEqual((got["page"], words(got["update"])), ("mine", "Ireena is the one."))
+        await bob.send_json({"op": "pad-edit", "update": typed("Bob's own.")})
+        await bob.send_json({"op": "ping", "x": 0, "y": 0})
+        for ws in (ann, ann2, guest):  # everything they got before the ping
+            while (msg := await ws.receive_json(timeout=2))["ev"] != "ping":
+                self.assertNotIn(msg["ev"], ("pad-edit", "pad-aware"))
+        live = self.app[board.BOARDS][key]
+        self.assertNotIn(A, live.state["pads"])
+        live.save()
+        self.assertNotIn("Ireena", (board.DATA / f"{key}.json").read_text())
+        self.assertNotIn("Ireena", json.dumps(await self.export()))
+        again = board.Board(key)
+        self.assertEqual(str(again.pad("Ann", A).get("pad", type=Text)), "Ireena is the one.")
+        self.assertEqual(str(again.pad("Bob", A).get("pad", type=Text)), "Bob's own.")
+
+    async def test_a_pad_has_a_limit_and_refuses_nonsense(self):
+        ann, _ = await self.join("Ann")
+        await ann.send_json(new(A))
+        await self.until(ann, "put")
+        await ann.send_json({"op": "pad", "page": "party", "id": B})
+        self.assertIn("isn't on the board", (await self.until(ann, "error"))["text"])
+        await ann.send_json({"op": "pad", "page": "party", "id": A})
+        first = (await self.until(ann, "pad"))["update"]
+        for bad in ("not base64!", 7, base64.b64encode(b"\x01\x02").decode()):
+            await ann.send_json({"op": "pad-edit", "update": bad})
+            self.assertIn("bad pad edit", (await self.until(ann, "error"))["text"])
+        await ann.send_json({"op": "pad-edit", "update": typed("x" * (board.PAD_LIMIT + 1), first)})
+        self.assertIn("full", (await self.until(ann, "error"))["text"])
+        live = self.app[board.BOARDS][self.url[3:]]
+        self.assertEqual(str(live.pad(board.PARTY, A).get("pad", type=Text)), "")
 
 
 if __name__ == "__main__":

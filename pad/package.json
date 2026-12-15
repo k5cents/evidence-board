@@ -1,0 +1,22 @@
+{
+  "name": "pad",
+  "version": "1.0.0",
+  "description": "Yjs and CodeMirror, bundled into web/vendor/pad.js for the card pads",
+  "scripts": {
+    "build": "esbuild pad.js --bundle --minify --format=iife --global-name=Pad --target=es2020 --legal-comments=eof --outfile=../web/vendor/pad.js \"--banner:js=/* Built from pad/ with npm run build. Yjs, y-protocols, y-codemirror.next and lib0 by Kevin Jahns; CodeMirror by Marijn Haverbeke and others; all MIT licensed. */\""
+  },
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "y-codemirror.next": "0.3.6",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "private": true
+}
