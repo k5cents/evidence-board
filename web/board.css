@@ -113,13 +113,24 @@ button { cursor: pointer; }
 .editing { user-select: text; -webkit-user-select: text; box-shadow: 0 2px 0 var(--ink); }
 .foot { display: flex; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; min-height: 26px; }
 .by { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
-.foot button { border: 0; background: #0000001a; padding: 4px 7px; display: none; white-space: nowrap; }
+.foot button { border: 0; background: #0000001a; padding: 4px 6px; display: none; white-space: nowrap; }
 .card:hover .foot button, .card.picked .foot button, .card:focus-within .foot button { display: block; }
+/* the buttons take the name's place while they show; it had no room beside them anyway */
+body:not(.past) :is(.card:hover, .card.picked, .card:focus-within) .by { display: none; }
 
 /* a card with words on its pad has a corner turned down */
-.ear { display: none; position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; border: 0; cursor: pointer;
-  background: linear-gradient(225deg, var(--cork) 50%, #0000002e 50%, #ffffff40); box-shadow: -1px 1px 2px #0003; }
-.padded .ear { display: block; }
+/* The top-right corner opens the pad. It lifts a little when you're at the card, and stays
+   turned down once the pad has words on it. The button is bigger than the fold, to be easy to hit. */
+.ear { display: none; position: absolute; top: 0; right: 0; width: 30px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
+.ear::after {
+  content: ""; position: absolute; top: 0; right: 0; width: var(--fold, 22px); height: var(--fold, 22px); transition: width .12s, height .12s;
+  background: linear-gradient(225deg, var(--cork) 50%, #0000002e 50%, #ffffff40); box-shadow: -1px 1px 2px #0003;
+}
+.padded .ear, .card:hover .ear, .card.picked .ear, .card:focus-within .ear { display: block; }
+.card:not(.padded) .ear { --fold: 13px; }
+.card .ear:hover, .card .ear:focus-visible { --fold: 26px; }
+.pad-open .ear::after { background: linear-gradient(225deg, var(--cork) 50%, var(--brass) 50%); }
+.past .card:not(.padded) .ear { display: none; } /* nothing to read there */
 .card.pad-open { outline: 3px solid var(--brass); outline-offset: 3px; }
 
 /* out of sight, but still measured */
@@ -128,7 +139,7 @@ button { cursor: pointer; }
 .card, .pin, .label, #lines g { transition: opacity .15s; }
 .card.found { outline: 4px solid #fff; outline-offset: 3px; }
 .card.fresh::after {
-  content: "New"; position: absolute; top: -9px; right: -7px; padding: 1px 8px; transform: rotate(4deg);
+  content: "New"; position: absolute; top: -9px; right: 30px; /* clear of the corner */ padding: 1px 8px; transform: rotate(4deg);
   background: var(--string); color: #fff; font-size: 12px;
 }
 .stamp {
