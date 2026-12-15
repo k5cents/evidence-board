@@ -83,6 +83,11 @@ def matches(rx):
     return check
 
 
+def tape(v):
+    """What a note is taped under: another card's id, or nothing."""
+    return v if v == "" else matches(ID)(v)
+
+
 def card_type(v):
     if v not in TYPES:
         raise ValueError("unknown card type")
@@ -109,13 +114,13 @@ def stamp(v):
 
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
-             "x": coord, "y": coord, "color": color, "stamp": stamp, "question": flag, "important": flag},
+             "x": coord, "y": coord, "color": color, "stamp": stamp, "question": flag, "important": flag, "on": tape},
     "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
     "area": {"title": text(120), "x": coord, "y": coord, "w": size, "h": size, "color": color},
 }
 DEFAULTS = {  # an empty color means the author's own
     "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": "", "question": False,
-             "important": False},
+             "important": False, "on": ""},
     "string": {"label": "", "hunch": False, "color": ""},
     "area": {"title": "", "x": 0, "y": 0, "w": 500, "h": 350, "color": ""},
 }
@@ -130,7 +135,7 @@ class Board:
         self.state.setdefault("hands", {})  # name -> handwriting, for those who chose one
         self.clients = {}  # websocket -> display name
         self.writing = {}  # websocket -> id of the card being written on
-        self.trash = {}    # id -> (kind, the card or string, strings cut with it), for undo
+        self.trash = {}    # id -> (kind, the card or string, strings cut with it, notes taped under it), for undo
         self.saver = None
 
     def items(self, kind):
@@ -156,6 +161,8 @@ class Board:
             if kind == "string":
                 patch.pop("from", None)
                 patch.pop("to", None)
+            if patch.get("on"):
+                self._check_tape(id_, patch["on"])
             items[id_].update(patch)
             # Tidying the layout is not a change of mind, so it is not stamped.
             if set(patch) - {"x", "y"}:
@@ -208,23 +215,43 @@ class Board:
             a, b = item.get("from"), item.get("to")
             if a == b or not self._can_tie(a, b):
                 return []
+        if item.get("on"):
+            self._check_tape(id_, item["on"])
         item.update(author=who, created=now(), updated=now(), updated_by=who)
         items[id_] = item
         return [{"ev": "put", "kind": kind, "item": item}]
 
+    def taped(self, id_):
+        """The notes taped under a card, top to bottom."""
+        return sorted((c for c in self.state["cards"].values() if c.get("on") == id_), key=lambda c: c["created"])
+
+    def _check_tape(self, id_, under):
+        """A note tapes under a card of its own, one level deep. A taped note has no pin, so no string."""
+        cards = self.state["cards"]
+        if under == id_ or under not in cards or cards[under].get("on"):
+            raise ValueError("a note can only be taped under a card")
+        if id_ in cards and (self.taped(id_) or any(id_ in (s["from"], s["to"]) for s in self.state["strings"].values())):
+            raise ValueError("a card with notes or string can't be taped under another")
+
     def _can_tie(self, a, b):
         cards = self.state["cards"]
+        if a in cards and b in cards and (cards[a].get("on") or cards[b].get("on")):
+            return False
         return a in cards and b in cards and not any(
             {s["from"], s["to"]} == {a, b} for s in self.state["strings"].values())
 
     def _restore(self, id_):
-        kind, item, strings = self.trash.pop(id_)
+        kind, item, strings, notes = self.trash.pop(id_)
         events = []
         if kind == "string":
             strings = [item]
         else:
             self.items(kind)[id_] = item
             events.append({"ev": "put", "kind": kind, "item": item})
+        for n in notes:
+            if n["id"] not in self.state["cards"]:
+                self.state["cards"][n["id"]] = n
+                events.append({"ev": "put", "kind": "card", "item": n})
         for s in strings:
             if self._can_tie(s["from"], s["to"]):
                 self.state["strings"][s["id"]] = s
@@ -235,14 +262,19 @@ class Board:
         item = items.pop(id_, None)
         if not item:
             return []
-        events, cut = [{"ev": "del", "kind": kind, "id": id_}], []
+        events, cut, notes = [{"ev": "del", "kind": kind, "id": id_}], [], []
         if kind == "card":
+            # Notes taped under a card go with it, and come back with it.
+            notes = self.taped(id_)
+            for n in notes:
+                del items[n["id"]]
+                events.append({"ev": "del", "kind": "card", "id": n["id"]})
             strings = self.state["strings"]
             cut = [s for s in strings.values() if id_ in (s["from"], s["to"])]
             for s in cut:
                 del strings[s["id"]]
                 events.append({"ev": "del", "kind": "string", "id": s["id"]})
-        self.trash[id_] = (kind, item, cut)
+        self.trash[id_] = (kind, item, cut, notes)
         while len(self.trash) > 2 * LIMITS["card"]:
             del self.trash[next(iter(self.trash))]
         return events
@@ -326,7 +358,8 @@ class Board:
             return item.get("color") or theirs
 
         def holding(card):
-            # A card is in an area when its pin is; the page uses the same rule.
+            # A card is in an area when its pin is; the page uses the same rule. A taped note goes with its card.
+            card = cards.get(card.get("on")) or card
             x, y = card["x"] + (110 if card["type"] == "theory" else 100), card["y"] + 10
             return [a["title"] for a in self.state["areas"].values()
                     if a["title"] and a["x"] <= x <= a["x"] + a["w"] and a["y"] <= y <= a["y"] + a["h"]]
@@ -339,9 +372,9 @@ class Board:
             "exported": now(),
             "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string; "
                      "'stamp' is the players' verdict; 'question' marks what they still want answered; "
-                     "'important' is what they circled; "
+                     "'important' is what they circled; 'on' is the card a note is taped under, added later; "
                      "'areas' are the labeled parts of the board a card is in.",
-            "cards": [{"stamp": "", "question": False, "important": False, **c, "color": shade(c), "loose": c["id"] not in tied,
+            "cards": [{"stamp": "", "question": False, "important": False, "on": "", **c, "color": shade(c), "loose": c["id"] not in tied and not c.get("on"),
                        "areas": holding(c)}
                       for c in cards.values()],
             "strings": strings,

@@ -98,6 +98,42 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(live.apply(back, "Bob"), [])
         self.assertEqual(list(live.state["strings"]), ["tttttttt"])
 
+    async def test_notes_taped_under_a_card(self):
+        live = board.Board(self.url[3:])
+        N, M = "nnnnnnnn", "mmmmmmmm"
+        live.apply(new(A, type="person", title="Ireena", x=0, y=0), "Ann")
+        live.apply(new(B, title="Ismark"), "Ann")
+        live.apply(new(N, text="Followed by whom?", on=A), "Bob")
+        live.apply(new(M, text="Later: it was the wolves.", on=A), "Ann")  # your own card too
+        self.assertEqual([n["id"] for n in live.taped(A)], [N, M])
+        # One level deep, onto a card that's there, and never string to or from a note.
+        for bad in (new("cccccccc", on=N), new("dddddddd", on="gonegone")):
+            with self.assertRaises(ValueError):
+                live.apply(bad, "Bob")
+        self.assertEqual(live.apply(new(S, "string", **{"from": N, "to": B}), "Bob"), [])
+        live.apply(new(S, "string", **{"from": A, "to": B}), "Bob")
+        for under in (A, N):  # B is tied, and A has notes of its own
+            with self.assertRaises(ValueError):
+                live.apply({"op": "put", "kind": "card", "id": B if under == A else A, "patch": {"on": under}}, "Bob")
+        out = {c["id"]: c for c in live.export()["cards"]}
+        self.assertEqual((out[N]["on"], out[N]["loose"], out[B]["on"]), (A, False, ""))
+        # Taking the card down takes its notes, and undo brings them all back.
+        events = live.apply({"op": "del", "kind": "card", "id": A}, "Bob")
+        self.assertEqual(sorted(e["id"] for e in events if e["kind"] == "card"), sorted([A, N, M]))
+        self.assertEqual(list(live.state["cards"]), [B])
+        live.apply({"op": "restore", "kind": "card", "id": A}, "Bob")
+        self.assertEqual([n["id"] for n in live.taped(A)], [N, M])
+        self.assertEqual(len(live.state["strings"]), 1)
+        # Untaped, a note is a card of its own: it can be tied, and taped back once it isn't.
+        live.apply({"op": "put", "kind": "card", "id": N, "patch": {"on": "", "x": 300, "y": 40}}, "Bob")
+        self.assertEqual([n["id"] for n in live.taped(A)], [M])
+        live.apply(new("tttttttt", "string", **{"from": N, "to": B}), "Bob")
+        with self.assertRaises(ValueError):
+            live.apply({"op": "put", "kind": "card", "id": N, "patch": {"on": A}}, "Bob")
+        live.apply({"op": "del", "kind": "string", "id": "tttttttt"}, "Bob")
+        live.apply({"op": "put", "kind": "card", "id": N, "patch": {"on": A}}, "Bob")
+        self.assertEqual(len(live.taped(A)), 2)
+
     async def test_moving_a_group(self):
         ann, _ = await self.join("Ann")
         bob, _ = await self.join("Bob")
