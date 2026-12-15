@@ -11,6 +11,7 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 **Build the board**
 
 - **Cards** for notes, people, groups, places, clues and theories. Double-click the cork for a quick note. Click a card's category, in its top corner, to change it.
+- **Notes:** tape a note under any card, yours or another player's, to add what you've learned since without rewriting it. Notes hang under the card in the writer's handwriting and move with it. Drag one away to make it a card of its own.
 - **String:** drag from one pin to another, then label it or mark it a hunch. Drag to empty cork for a new card that's already tied.
 - **Paste** text onto the cork to make one card, or a card per line.
 - **Areas:** labeled parts of the board that carry their cards when you drag the name.

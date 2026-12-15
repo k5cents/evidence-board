@@ -31,6 +31,11 @@ const colorOf = (item) => item.color || colorFor(item.author);
 const storeOf = (kind) => ({ card: cards, string: strings, area: areas })[kind];
 const draw = (kind, id) => ({ card: drawCard, string: drawString, area: drawArea })[kind](id);
 const drop = (kind, id) => ({ card: dropCard, string: dropString, area: dropArea })[kind](id);
+/* A note taped under another card has no pin and no place of its own: it hangs under that card. */
+const slipOf = (id) => { const on = cards.get(id)?.on; return on && cards.has(on) ? on : null; };
+const rootOf = (id) => slipOf(id) || id;
+const tapedUnder = (id) => [...cards.values()].filter((c) => c.on === id)
+  .sort((a, b) => (a.created || "~").localeCompare(b.created || "~") || a.id.localeCompare(b.id)); // yours, not yet saved, go last
 const nameOf = (c) => c.title || c.text?.split("\n")[0].slice(0, 60) || `Blank ${c.type}`;
 const make = (tag, cls, parent) => {
   const e = document.createElement(tag);
@@ -127,7 +132,7 @@ function applyLocal(m) {
   if (m.op === "move") return setPlaces(m.items);
   if (m.op === "hand") return (playerHands[me] = m.hand);
   const store = storeOf(m.kind);
-  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", question: false, important: false, author: me, ...m.patch });
+  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", question: false, important: false, on: "", author: me, ...m.patch });
   if (m.op === "put" && store.has(m.id)) Object.assign(store.get(m.id), m.patch);
   if (m.op === "del") store.delete(m.id);
 }
@@ -273,8 +278,13 @@ function buildCard(id) {
     box.dataset.field = f;
     if (f === "text") box.setAttribute("aria-multiline", "true");
   }
+  e.tape = make("div", "tape", card);
+  e.tape.style.setProperty("--tape", `${(h % 9) - 4}deg`);
   const foot = make("div", "foot", card);
   e.by = make("span", "by", foot);
+  e.add = make("button", "add-note", foot);
+  e.add.textContent = "+ Note";
+  e.add.title = "Tape a note under this card";
   e.follow = make("button", "follow", foot);
   e.follow.textContent = "Follow";
   e.follow.title = "Show only what this card is tied to";
@@ -286,15 +296,20 @@ function buildCard(id) {
   e.pin.dataset.id = id;
   e.pin.title = "Drag to another card to tie string, or to empty cork for a new card. Right-click for color and stamps.";
   els.set(id, e);
+  sizes.observe(card);
   return e;
 }
+/* A card that grows or shrinks pushes the notes under it along. */
+const sizes = new ResizeObserver((list) => new Set(list.map((r) => rootOf(r.target.dataset.id))).forEach(tapeDown));
 function drawCard(id) {
   const c = cards.get(id);
   const e = els.get(id) || buildCard(id);
   const [kind, t, x] = HINTS[c.type];
-  const state = ["held", "picked", "chosen", "target", "dim", "found", "off"].filter((k) => e.card.classList.contains(k));
+  const state = ["held", "picked", "lift", "taped", "chosen", "target", "dim", "found", "off"].filter((k) => e.card.classList.contains(k));
   if (fresh.has(id)) state.push("fresh");
   if (c.question) state.push("question");
+  const on = slipOf(id);
+  if (on) state.push("slip");
   e.card.className = ["card", c.type, ...state].join(" ");
   e.card.dataset.stamp = e.stamp.textContent = c.stamp || "";
   const names = past ? [] : (writers[id] || []).filter((n) => n !== me);
@@ -304,9 +319,11 @@ function drawCard(id) {
   e.kind.textContent = kind;
   e.kind.setAttribute("aria-label", `${kind}. Change the category`);
   e.title.dataset.hint = t;
-  e.text.dataset.hint = x;
+  e.text.dataset.hint = on ? `Add to ${nameOf(cards.get(on))}` : x;
   e.title.setAttribute("aria-label", t);
-  e.text.setAttribute("aria-label", x);
+  e.text.setAttribute("aria-label", e.text.dataset.hint);
+  e.pin.hidden = Boolean(on);
+  e.follow.hidden = Boolean(on);
   for (const f of ["title", "text"]) {
     if (!e[f].classList.contains("editing")) {
       if (e[f].raw !== c[f]) paint(e[f], c[f]);
@@ -319,6 +336,8 @@ function drawCard(id) {
   e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}${c.question ? ", an open question" : ""}${c.important ? ", important" : ""}`);
   ink(id);
   moveCard(id);
+  if (e.on && e.on !== c.on) tapeDown(e.on); // it came untaped, or went to another card
+  e.on = c.on;
   showEmpty();
   relight();
 }
@@ -390,12 +409,36 @@ function loop(x, y, w, h, curve, seed) {
 }
 function moveCard(id) {
   const c = cards.get(id), e = els.get(id);
+  if (slipOf(id) && !dragging("card", id)) return tapeDown(c.on);
   e.card.style.left = `${c.x}px`;
   e.card.style.top = `${c.y}px`;
   const p = pinOf(id);
   e.pin.style.left = `${p.x}px`;
   e.pin.style.top = `${p.y}px`;
   drawStringsOf(id);
+  tapeDown(id);
+}
+/* Hang a card's notes under it, each overlapping the one above so the tape holds them on. */
+const OVERLAP = 14;
+function tapeDown(id) {
+  const c = cards.get(id), e = els.get(id);
+  if (!c || !e || slipOf(id)) return;
+  const notes = tapedUnder(id).filter((n) => els.has(n.id) && !dragging("card", n.id));
+  // Room at the foot of each card with a note under it, so the tape covers paper and not buttons.
+  e.card.classList.toggle("taped", notes.length > 0);
+  notes.forEach((n, i) => els.get(n.id).card.classList.toggle("taped", i < notes.length - 1));
+  let above = e.card, y = c.y + e.card.offsetHeight;
+  for (const n of notes) {
+    const ne = els.get(n.id);
+    n.x = c.x + 10;
+    n.y = y - OVERLAP;
+    ne.card.style.left = `${n.x}px`;
+    ne.card.style.top = `${n.y}px`;
+    // Later in the page draws on top, so the tape shows over the card above.
+    if (above.compareDocumentPosition(ne.card) & Node.DOCUMENT_POSITION_PRECEDING) above.after(ne.card);
+    above = ne.card;
+    y = n.y + ne.card.offsetHeight;
+  }
 }
 function pinOf(id) {
   const c = cards.get(id);
@@ -444,8 +487,11 @@ function eraseCard(id) {
   if (group.has(id) || picked === id) choose(chosen().filter((c) => c !== id));
 }
 function dropCard(id) {
+  const notes = tapedUnder(id), on = slipOf(id);
   eraseCard(id);
   cards.delete(id);
+  notes.forEach((n) => dropCard(n.id)); // the server takes them too
+  if (on) tapeDown(on);
   stringsOf(id).forEach((s) => dropString(s.id));
   if (fresh.delete(id)) showFresh();
   if (following === id) follow(null);
@@ -500,7 +546,7 @@ function dropArea(id) {
 }
 const plotOf = ({ x, y, w, h }) => ({ l: x, t: y, r: x + w, b: y + h });
 const holds = (a, id) => {
-  const p = pinOf(id), b = plotOf(a);
+  const p = pinOf(rootOf(id)), b = plotOf(a);
   return p.x >= b.l && p.x <= b.r && p.y >= b.t && p.y <= b.b;
 };
 const areasOf = (id) => [...areas.values()].filter((a) => holds(a, id));
@@ -511,7 +557,7 @@ function inside(id) {
     const b = plotOf(o);
     return o !== a && b.l >= out.l && b.t >= out.t && b.r <= out.r && b.b <= out.b && o.w * o.h < a.w * a.h;
   });
-  return [["area", id], ...within.map((o) => ["area", o.id]), ...[...cards.keys()].filter((c) => holds(a, c)).map((c) => ["card", c])];
+  return [["area", id], ...within.map((o) => ["area", o.id]), ...[...cards.keys()].filter((c) => !slipOf(c) && holds(a, c)).map((c) => ["card", c])];
 }
 function addArea({ l, t, r, b }) {
   const id = newId();
@@ -657,8 +703,10 @@ $("view").addEventListener("pointerdown", (e) => {
   else if (drawing) drag = { mode: "area", ...at };
   else if (pin) drag = { mode: "tie", id: pin.dataset.id, ...at };
   else if (card) {
-    const id = card.dataset.id;
-    drag = { mode: "card", id, items: placesOf((group.has(id) ? [...group] : [id]).map((i) => ["card", i])), ...at };
+    const id = card.dataset.id, slip = Boolean(slipOf(id));
+    // A note pulls off on its own. Its card's other notes ride along with the card.
+    const ids = !slip && group.has(id) ? [...group].filter((i) => !slipOf(i)) : [id];
+    drag = { mode: "card", id, slip, items: placesOf(ids.map((i) => ["card", i])), ...at };
   } else if (e.target.closest(".area-size")) {
     const { w, h } = areas.get(area.dataset.id);
     drag = { mode: "size", id: area.dataset.id, w, h, ...at };
@@ -703,22 +751,28 @@ $("view").addEventListener("pointermove", (e) => {
     if (!there.length) return (drag = null);
     there.forEach(([kind, id]) => kind === "card" && els.get(id).card.classList.add("held"));
     place(there);
+    if (drag.slip) {
+      const over = cardAt(e, drag.id);
+      els.forEach((x, id) => x.card.classList.toggle("target", id === over && id !== cards.get(drag.id)?.on));
+      if (slipOf(drag.id)) tapeDown(cards.get(drag.id).on); // close the gap it left
+    }
     if (Date.now() - lastSent > 60) {
       lastSent = Date.now();
       if (ws?.readyState === 1) sendPlaces(there);
     }
   } else if (drag.mode === "box") {
     const r = drawFrame(drag, e);
-    drag.hits = [...new Set([...drag.had, ...[...cards.keys()].filter((id) => shown(id) && touching(r, boxOf(id)))])];
+    drag.hits = [...new Set([...drag.had, ...[...cards.keys()].filter((id) => !slipOf(id) && shown(id) && touching(r, boxOf(id)))])];
     els.forEach((x, id) => x.card.classList.toggle("chosen", drag.hits.includes(id)));
   } else stretch(drag.id, e);
 });
 const moved = (d, dx, dy) => d.items.filter(([kind, id]) => storeOf(kind).has(id))
   .map(([kind, id, x, y]) => [kind, id, Math.round(x + dx / cam.k), Math.round(y + dy / cam.k)]);
-function cardAt(e) {
+/* The card under the pointer. String and notes go to the card a note is taped under. */
+function cardAt(e, skip) {
   for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
     const hit = el.closest(".card, .pin");
-    if (hit) return hit.dataset.id;
+    if (hit && hit.dataset.id !== skip) return rootOf(hit.dataset.id);
   }
   return null;
 }
@@ -760,7 +814,8 @@ function endDrag(e) {
   if (d.items) {
     d.items.forEach(([, id]) => els.get(id)?.card.classList.remove("held"));
     const there = placesOf(d.items);
-    if (d.moved && there.length) shift(there, d.items.filter(([kind, id]) => storeOf(kind).has(id)));
+    if (d.slip && d.moved && there.length) loosen(d, e);
+    else if (d.moved && there.length) shift(there, d.items.filter(([kind, id]) => storeOf(kind).has(id)));
   }
   frame?.remove();
   frame = null;
@@ -781,7 +836,7 @@ function endDrag(e) {
     if (tying) return join(tying, d.mode === "card" ? d.id : null);
     if (d.shift) {
       const had = chosen();
-      if (d.mode === "card") choose(had.includes(d.id) ? had.filter((id) => id !== d.id) : [...had, d.id]);
+      if (d.mode === "card" && !d.slip) choose(had.includes(d.id) ? had.filter((id) => id !== d.id) : [...had, d.id]);
       return;
     }
     pick(d.mode === "card" ? d.id : null);
@@ -835,6 +890,8 @@ $("view").addEventListener("click", (e) => {
     const at = type.getBoundingClientRect(); // the keyboard gives no place of its own
     return showColors("card", type.closest(".card").dataset.id, at.left, at.bottom);
   }
+  const adding = e.target.closest(".add-note");
+  if (adding) return addNote(adding.closest(".card").dataset.id);
   const start = e.target.closest(".follow");
   if (start) return follow(start.closest(".card").dataset.id);
   if (e.target.closest(".area-remove")) {
@@ -845,6 +902,26 @@ $("view").addEventListener("click", (e) => {
   if (!remove) return;
   removeCards([remove.closest(".card").dataset.id]);
 });
+/* A note let go of: onto another card it tapes there, away from its own it comes untaped,
+   and close to where it was it goes back. */
+function loosen(d, e) {
+  const id = d.id, c = cards.get(id), [, , x0, y0] = d.items[0];
+  els.forEach((x) => x.card.classList.remove("target"));
+  const over = e && cardAt(e, id), was = { on: c.on, x: x0, y: y0 };
+  if (over && over !== c.on) return edit("put", "card", id, { on: over }, { before: was });
+  if (!over && Math.hypot(c.x - x0, c.y - y0) > 60) return edit("put", "card", id, { on: "", x: c.x, y: c.y }, { before: was });
+  Object.assign(c, { x: x0, y: y0 });
+  if (cards.has(c.on)) tapeDown(c.on);
+}
+function addNote(id) {
+  const on = rootOf(id), c = cards.get(on), note = newId();
+  if (!c) return;
+  edit("new", "card", note, { type: "note", on, x: c.x + 10, y: c.y });
+  unveil([note]);
+  pick(note);
+  startEditing(els.get(note).text);
+  return note;
+}
 function removeCards(ids) {
   const what = ids.length > 1 ? `${ids.length} cards` : nameOf(cards.get(ids[0]));
   const entry = together(() => ids.forEach((id) => edit("del", "card", id)));
@@ -859,6 +936,7 @@ function choose(ids) {
   group = new Set(ids.length > 1 ? ids : []);
   els.forEach((e, id) => {
     e.card.classList.toggle("picked", id === picked);
+    e.card.classList.toggle("lift", Boolean(picked) && id !== picked && rootOf(id) === rootOf(picked)); // a card and its notes rise together
     e.card.classList.toggle("chosen", group.has(id));
   });
   $("group").hidden = !group.size;
@@ -956,7 +1034,7 @@ function relight() {
     const words = $("finder").hidden ? "" : $("find").value.trim().toLowerCase();
     if (linking) showChain();
     const lit = linking ? new Set(chain(...linking)) : following ? within(following, steps) : words ? search(words) : null;
-    const dim = (id) => Boolean(lit) && !lit.has(id);
+    const dim = (id) => Boolean(lit) && !lit.has(id) && !lit.has(slipOf(id));
     els.forEach((e, id) => {
       e.card.classList.toggle("off", !shown(id));
       e.pin.classList.toggle("off", !shown(id));
@@ -1145,10 +1223,14 @@ $("next-ask").onclick = () => {
 const MARKS = { important: "Important", question: "Open questions" };
 const filter = { marks: new Set(), types: new Set(), authors: new Set() };
 const filtering = () => Object.values(filter).some((row) => row.size);
-function shown(id) {
-  const c = cards.get(id), { marks, types, authors } = filter;
-  if (!c) return false;
+function passes(c) {
+  const { marks, types, authors } = filter;
   return (!marks.size || [...marks].some((m) => c[m])) && (!types.size || types.has(c.type)) && (!authors.size || authors.has(c.author));
+}
+/* A card shows with its notes when it or any of them passes the filter. */
+function shown(id) {
+  const c = cards.get(rootOf(id));
+  return Boolean(c) && (passes(c) || tapedUnder(c.id).some(passes));
 }
 function clearFilter() {
   Object.values(filter).forEach((row) => row.clear());
@@ -1213,6 +1295,7 @@ function cardActions(ids) {
   const actions = [[open ? "Mark answered" : "Mark as open question", () => change("card", ids, { question: !open })],
     [marked ? "Not important" : "Mark as important", () => change("card", ids, { important: !marked })]];
   if (ids.length === 1) {
+    actions.unshift(["Add a note", () => addNote(ids[0])]);
     const link = `${location.origin}${base}#card=${ids[0]}`;
     actions.push(["Copy link", () => copyText(link, "Link copied. It opens the board at this card.")]);
   }
@@ -1712,7 +1795,8 @@ function recap(was, at) {
   const here = (id) => cards.get(id), then = (id) => old.cards[id];
   const both = now.filter((c) => then(c.id));
   const parts = [
-    ["New cards", now.filter((c) => !then(c.id)).map(about)],
+    ["New cards", now.filter((c) => !then(c.id) && !slipOf(c.id)).map(about)],
+    ["New notes", now.filter((c) => !then(c.id) && slipOf(c.id)).map((c) => `On ${nameOf(here(c.on))}, ${c.author}: ${nameOf(c)}`)],
     ["New string", ties.filter((s) => !old.strings[s.id]).map((s) => tie(s, here))],
     ["Stamped", now.filter((c) => c.stamp && c.stamp !== then(c.id)?.stamp).map((c) => `${nameOf(c)}: ${c.stamp}`)],
     ["Marked important", now.filter((c) => c.important && !then(c.id)?.important).map(nameOf)],

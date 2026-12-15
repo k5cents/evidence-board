@@ -85,6 +85,17 @@ button { cursor: pointer; }
 .card.place { background: #cfdfe0; }
 .card.clue { background: #f3ead6; border-left: 5px solid #8a6a3a; }
 .card.theory { background: #f0c3b4; width: 220px; }
+/* a note taped under a card: smaller, no category or pin, and a strip of tape across the join */
+.card.slip { width: 180px; padding-top: 14px; }
+.card.lift { z-index: 4; }
+.card.taped { padding-bottom: 22px; }
+.slip .kind, .slip .title:not(.editing):empty { display: none; }
+.slip .text { margin-top: 0; }
+.tape { display: none; }
+.slip .tape {
+  display: block; position: absolute; left: 50%; top: -11px; width: 72px; height: 22px; margin-left: -36px; pointer-events: none;
+  background: #e4d6aed9; box-shadow: 0 1px 2px #0005; border-inline: 2px dotted #00000026; transform: rotate(var(--tape));
+}
 .kind { position: absolute; top: 6px; left: 12px; padding: 0; border: 0; background: none; color: inherit; font-size: 11px; opacity: .72; }
 .kind:hover { opacity: 1; text-decoration: underline; }
 .past .kind { pointer-events: none; }
@@ -102,7 +113,7 @@ button { cursor: pointer; }
 .editing { user-select: text; -webkit-user-select: text; box-shadow: 0 2px 0 var(--ink); }
 .foot { display: flex; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; min-height: 26px; }
 .by { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
-.foot button { border: 0; background: #0000001a; padding: 4px 7px; display: none; }
+.foot button { border: 0; background: #0000001a; padding: 4px 7px; display: none; white-space: nowrap; }
 .card:hover .foot button, .card.picked .foot button, .card:focus-within .foot button { display: block; }
 
 /* out of sight, but still measured */
