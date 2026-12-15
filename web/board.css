@@ -116,6 +116,12 @@ button { cursor: pointer; }
 .foot button { border: 0; background: #0000001a; padding: 4px 7px; display: none; white-space: nowrap; }
 .card:hover .foot button, .card.picked .foot button, .card:focus-within .foot button { display: block; }
 
+/* a card with words on its pad has a corner turned down */
+.ear { display: none; position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; border: 0; cursor: pointer;
+  background: linear-gradient(225deg, var(--cork) 50%, #0000002e 50%, #ffffff40); box-shadow: -1px 1px 2px #0003; }
+.padded .ear { display: block; }
+.card.pad-open { outline: 3px solid var(--brass); outline-offset: 3px; }
+
 /* out of sight, but still measured */
 .card.off, .card.off *, .pin.off, .label.off, #lines g.off, #lines g.off * { visibility: hidden !important; pointer-events: none !important; }
 .card.dim, .pin.dim, .label.dim, #lines g.dim { opacity: .16; }
@@ -314,3 +320,43 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 #unlock button { border: 1px solid var(--ink); background: var(--ink); color: var(--paper); padding: 7px 14px; }
 #unlock p { margin: 10px 0 0; color: #8d1013; }
 #unlock p:empty { display: none; }
+
+/* the pad: a legal pad beside the board, for what doesn't fit on a card */
+#pad {
+  position: fixed; z-index: 6; top: max(12px, env(safe-area-inset-top)); right: 12px; bottom: 70px; width: min(420px, calc(100vw - 24px));
+  display: flex; flex-direction: column; background: var(--iron); color: var(--paper); border: 1px solid var(--brass); box-shadow: 0 6px 24px #0009;
+}
+.padding #corner { right: calc(min(420px, 100vw - 24px) + 24px); max-width: calc(100vw - min(420px, 100vw - 24px) - 48px); }
+@media (max-width: 1120px) { #pad { bottom: max(124px, calc(env(safe-area-inset-bottom) + 110px)); } }
+#pad header { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 14px; }
+#pad-card { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 0; text-align: left; color: var(--brass); font-weight: 700; font-size: 16px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pad-card:hover { text-decoration: underline; }
+#pad-close { border: 0; background: none; font-size: 24px; line-height: 1; min-width: 44px; min-height: 44px; }
+#pad-tabs { display: flex; gap: 4px; padding: 0 10px; }
+#pad-tabs button { border: 0; padding: 8px 14px; background: #ffffff1a; font-size: 14px; }
+#pad-tabs [aria-selected=true] { background: #f2d24b; color: var(--ink); font-weight: 700; }
+#pad-said { margin: -10px 10px 10px; padding: 8px 12px 8px 58px; background: #fdf7c3; color: #1d2a4a; font-size: 13px; border-top: 2px solid #8fb6dc; }
+#pad-sheet {
+  --rule: 28px; flex: 1; min-height: 0; margin: 0 10px 10px; overflow: hidden; border-top: 8px solid #f2d24b; color: #1d2a4a;
+  background-color: #fdf7c3;
+  font: 19px/var(--rule) var(--hand);
+}
+#pad-sheet:focus-within { box-shadow: 0 0 0 3px #fff; }
+.plain #pad-sheet { font: 15px/var(--rule) system-ui, sans-serif; }
+#pad-sheet .cm-content [data-hand] { font-family: var(--hand); } /* each writer's words, in their hand */
+.plain #pad-sheet .cm-content [data-hand] { font-family: inherit; }
+/* blue rules that scroll with the words, and the red double line down the margin */
+#pad-sheet .cm-scroller, #pad-sheet .then {
+  background:
+    linear-gradient(to right, transparent 46px, #e3878780 46px 47px, transparent 47px 50px, #e3878780 50px 51px, transparent 51px) local,
+    repeating-linear-gradient(to bottom, transparent 0 calc(var(--rule) - 1px), #8fb6dc 0 var(--rule)) local;
+  font: inherit; line-height: var(--rule);
+}
+#pad-sheet .cm-editor { height: 100%; }
+#pad-sheet .cm-editor.cm-focused { outline: none; }
+#pad-sheet .cm-content { padding: var(--rule) 14px var(--rule) 58px; caret-color: #1d2a4a; }
+#pad-sheet .cm-line { padding: 0; }
+#pad-sheet .cm-placeholder { color: #1d2a4a80; }
+#pad-sheet .cm-ySelectionInfo { font: 700 11px/1.2 system-ui, sans-serif; padding: 1px 4px; }
+#pad-sheet .then { height: 100%; overflow-y: auto; padding: var(--rule) 14px var(--rule) 58px; white-space: pre-wrap; overflow-wrap: anywhere; }

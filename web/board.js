@@ -24,6 +24,8 @@ let playerColors = {}, playerHands = {};
 let me = localStorage.getItem(nameKey) || "";
 let past = null; // while rewinding: the live board, kept up to date out of sight
 let picked = null, group = new Set(), tying = null, openKnot = null, seen = false;
+let pads = {}; // card id -> { text, updated, by } of the party's pad
+let you = "";  // the name your personal link proves, if you came in by one
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
 const colorFor = (name) => playerColors[name] || "yellow";
@@ -78,9 +80,14 @@ function receive(msg) {
     Object.values(msg.strings).forEach((s) => strings.set(s.id, s));
     Object.values(msg.areas || {}).forEach((a) => areas.set(a.id, a));
     playerHands = Object.assign(Object.create(null), msg.hands); // names can be anything, even "constructor"
+    pads = msg.pads || {};
     waiting.forEach(applyLocal);
     $("name").textContent = document.title = msg.name;
     playerColors = msg.colors || {};
+    you = msg.you || "";
+    if (you && you !== me) setName(you);
+    $("me").disabled = Boolean(you);
+    $("me").title = you ? "Your personal link says who you are" : "Change your name";
     offerNames(msg.people || []);
     offerHands();
     findFresh();
@@ -99,6 +106,9 @@ function receive(msg) {
     writingOn = "";
     reportWriting();
     goToLink();
+    if (padOn && !cards.has(padOn)) closePad();
+    else if (sheet) joinPad(sheet.whole()); // back online: what you wrote while away goes too
+    else if (padOn) showPad();
   } else if (msg.ev === "put") {
     const store = storeOf(msg.kind);
     const item = msg.item;
@@ -124,6 +134,12 @@ function receive(msg) {
     for (const id of new Set([...Object.keys(before), ...Object.keys(writers)])) cards.has(id) && drawCard(id);
   } else if (msg.ev === "ping") {
     showPing(msg.x, msg.y, msg.name);
+  } else if (["pad", "pad-edit", "pad-aware"].includes(msg.ev)) {
+    if (!sheet || msg.page !== padPage || msg.id !== padOn) return; // one you've since closed
+    msg.ev === "pad-aware" ? sheet.seen(msg.update) : sheet.take(msg.update);
+  } else if (msg.ev === "pads") {
+    Object.assign(past ? past.pads : pads, msg.pads);
+    if (!past) Object.keys(msg.pads).forEach((id) => cards.has(id) && drawCard(id));
   } else if (msg.ev === "error") {
     toast(`That didn't save: ${msg.text}.`);
   }
@@ -278,10 +294,15 @@ function buildCard(id) {
     box.dataset.field = f;
     if (f === "text") box.setAttribute("aria-multiline", "true");
   }
+  e.ear = make("button", "ear", card);
+  e.ear.title = "Open the pad behind this card";
   e.tape = make("div", "tape", card);
   e.tape.style.setProperty("--tape", `${(h % 9) - 4}deg`);
   const foot = make("div", "foot", card);
   e.by = make("span", "by", foot);
+  e.pad = make("button", "open-pad", foot);
+  e.pad.textContent = "Pad";
+  e.pad.title = "Longer notes behind this card (P)";
   e.add = make("button", "add-note", foot);
   e.add.textContent = "+ Note";
   e.add.title = "Tape a note under this card";
@@ -308,6 +329,8 @@ function drawCard(id) {
   const state = ["held", "picked", "lift", "taped", "chosen", "target", "dim", "found", "off"].filter((k) => e.card.classList.contains(k));
   if (fresh.has(id)) state.push("fresh");
   if (c.question) state.push("question");
+  if (pads[id]?.text.trim()) state.push("padded");
+  if (id === padOn) state.push("pad-open");
   const on = slipOf(id);
   if (on) state.push("slip");
   e.card.className = ["card", c.type, ...state].join(" ");
@@ -324,6 +347,8 @@ function drawCard(id) {
   e.text.setAttribute("aria-label", e.text.dataset.hint);
   e.pin.hidden = Boolean(on);
   e.follow.hidden = Boolean(on);
+  e.pad.hidden = Boolean(on);
+  if (id === padOn) $("pad-card").textContent = nameOf(c);
   for (const f of ["title", "text"]) {
     if (!e[f].classList.contains("editing")) {
       if (e[f].raw !== c[f]) paint(e[f], c[f]);
@@ -490,6 +515,7 @@ function dropCard(id) {
   const notes = tapedUnder(id), on = slipOf(id);
   eraseCard(id);
   cards.delete(id);
+  if (id === padOn) closePad();
   notes.forEach((n) => dropCard(n.id)); // the server takes them too
   if (on) tapeDown(on);
   stringsOf(id).forEach((s) => dropString(s.id));
@@ -878,6 +904,8 @@ $("view").addEventListener("dblclick", (e) => {
   addCard("note", p.x - 100, p.y - 20);
 });
 $("view").addEventListener("click", (e) => {
+  const opening = !e.altKey && e.target.closest(".open-pad, .ear");
+  if (opening) return openPad(opening.closest(".card").dataset.id, padPage, true);
   if (past || e.altKey) return; // that was a ping
   const remove = e.target.closest(".remove");
   const string = e.target.closest("[data-string]");
@@ -943,6 +971,7 @@ function choose(ids) {
   $("group-size").textContent = `${group.size} cards`;
   $("group").querySelector("[data-act=connect]").hidden = group.size !== 2;
   if (picked && !past) markSeen(picked);
+  if (picked && padOn && rootOf(picked) !== padOn) openPad(picked); // the pad follows what you pick
 }
 $("group").onclick = ({ target }) => {
   const ids = [...group].filter((id) => cards.has(id));
@@ -1120,7 +1149,7 @@ $("stop").onclick = () => follow(null);
 function search(words) {
   const was = hits[hit];
   hits = [...cards.values()]
-    .filter((c) => [c.title, c.text, c.author, c.stamp, HINTS[c.type][0], ...stringsOf(c.id).map((s) => s.label),
+    .filter((c) => [c.title, c.text, c.author, c.stamp, HINTS[c.type][0], pads[c.id]?.text, ...stringsOf(c.id).map((s) => s.label),
       ...areasOf(c.id).map((a) => a.title)]
       .join("\n").toLowerCase().includes(words))
     .sort((a, b) => a.y - b.y || a.x - b.x)
@@ -1295,7 +1324,7 @@ function cardActions(ids) {
   const actions = [[open ? "Mark answered" : "Mark as open question", () => change("card", ids, { question: !open })],
     [marked ? "Not important" : "Mark as important", () => change("card", ids, { important: !marked })]];
   if (ids.length === 1) {
-    actions.unshift(["Add a note", () => addNote(ids[0])]);
+    actions.unshift(["Add a note", () => addNote(ids[0])], ["Open the pad", () => openPad(ids[0], padPage, true)]);
     const link = `${location.origin}${base}#card=${ids[0]}`;
     actions.push(["Copy link", () => copyText(link, "Link copied. It opens the board at this card.")]);
   }
@@ -1459,7 +1488,8 @@ const ownerOf = (box) => box?.closest(".card, .area")?.dataset.id;
 /* Runs after focus settles, so going from title to text doesn't flicker. */
 function reportWriting() {
   setTimeout(() => {
-    const id = ownerOf(document.querySelector(".card .editing")) || "";
+    const onPad = padOn && padPage === "party" && $("pad-sheet").contains(document.activeElement);
+    const id = ownerOf(document.querySelector(".card .editing")) || (onPad ? padOn : "");
     if (id === writingOn) return;
     writingOn = id;
     signal({ op: "writing", id });
@@ -1528,6 +1558,10 @@ $("world").addEventListener("keydown", (e) => {
 });
 addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
+  if (e.target.closest?.("#pad")) { // the pad has its own keys, and its own undo
+    if (e.key === "Escape") closePad();
+    return;
+  }
   if (past && e.key === "Escape" && $("finder").hidden) return leavePast();
   if (e.key === "Escape") {
     const busy = tying || drawing || document.querySelector(".editing, #knot:not([hidden]), #colors:not([hidden]), #maker:not([hidden])");
@@ -1556,6 +1590,9 @@ addEventListener("keydown", (e) => {
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
     e.preventDefault();
     choose([...cards.keys()].filter(shown));
+  } else if (e.key.toLowerCase() === "p" && !e.ctrlKey && !e.metaKey && !e.altKey && picked) {
+    e.preventDefault();
+    openPad(picked, padPage, true);
   } else if ((e.key === "Delete" || e.key === "Backspace") && chosen().length && !drag) {
     e.preventDefault();
     removeCards(chosen());
@@ -1616,7 +1653,7 @@ function pasteCards(type, list) {
   choose(ids);
 }
 document.addEventListener("paste", (e) => {
-  if (past || e.target.closest?.("input, textarea, .editing") || document.querySelector("dialog[open]")) return;
+  if (past || e.target.closest?.("input, textarea, .editing, #pad") || document.querySelector("dialog[open]")) return;
   const all = (e.clipboardData?.getData("text/plain") || "").replace(/\r\n?/g, "\n").trim();
   if (!all) return;
   e.preventDefault();
@@ -1802,6 +1839,7 @@ function recap(was, at) {
     ["Marked important", now.filter((c) => c.important && !then(c.id)?.important).map(nameOf)],
     ["Answered", both.filter((c) => then(c.id).question && !c.question).map(nameOf)],
     ["Rewritten", both.filter((c) => c.title !== then(c.id).title || c.text !== then(c.id).text).map(about)],
+    ["Written on the pad", now.filter((c) => pads[c.id] && pads[c.id].text !== (was.pads?.[c.id]?.text || "")).map((c) => `${nameOf(c)}, last by ${pads[c.id].by}`)],
     ["Taken down", Object.values(old.cards).filter((c) => !cards.has(c.id)).map(line)],
     ["Cut string", Object.values(old.strings).filter((s) => !strings.has(s.id) && cards.has(s.from) && cards.has(s.to)).map((s) => tie(s, here))],
     ["Open questions", now.filter((c) => c.question).map(nameOf)],
@@ -1839,7 +1877,9 @@ const swapIn = (board) => {
     store.clear();
     for (const item of items instanceof Map ? items.values() : Object.values(items || {})) store.set(item.id, item);
   }
+  pads = board.pads || {};
   redrawAll();
+  if (padOn) showPad();
 };
 function keepUp(msg) {
   if (msg.ev === "move") {
@@ -1868,7 +1908,7 @@ async function rewind() {
   choose([]);
   $("toast").hidden = true; // its Undo would do nothing here
   clearFilter();
-  past = { cards: new Map(cards), strings: new Map(strings), areas: new Map(areas) };
+  past = { cards: new Map(cards), strings: new Map(strings), areas: new Map(areas), pads };
   document.body.classList.add("past");
   $("rewind").hidden = false;
   $("when").max = reel.length;
@@ -1919,6 +1959,92 @@ $("when").oninput = (e) => { stopPlaying(); turnTo(Number(e.target.value)); };
 $("open-rewind").onclick = rewind;
 $("leave").onclick = leavePast;
 
+/* ---- pads: longer notes behind a card. The party's page is shared as you type; your own page
+   needs your personal link, and only your browsers ever get it ---- */
+const INKS = { red: "#b3161b", blue: "#1d5fb0", green: "#1f7a3a", yellow: "#b98a0b", purple: "#74389a", white: "#7a7466" };
+let padOn = null, padPage = "party", sheet = null; // the card whose pad is open, which page, and its editor
+function openPad(id, page = padPage, focus = false) {
+  id = rootOf(id);
+  if (!cards.has(id)) return;
+  const was = padOn;
+  if (id !== was || page !== padPage || !sheet) {
+    padOn = id;
+    padPage = page;
+    $("pad").hidden = false;
+    document.body.classList.add("padding");
+    if (was && cards.has(was)) drawCard(was);
+    drawCard(id);
+    showPad();
+  }
+  clearOfPad(id);
+  if (focus) sheet?.focus();
+}
+/* Slide the board so the pad doesn't cover the card it's about. */
+function clearOfPad(id) {
+  const b = boxOf(id), edge = $("pad").getBoundingClientRect().left - 24;
+  const l = b.l * cam.k + cam.x, r = b.r * cam.k + cam.x;
+  if (r <= edge || edge < 240) return; // on a narrow screen the pad covers the board anyway
+  $("view").classList.add("flying");
+  clearTimeout(landing);
+  landing = setTimeout(land, 400);
+  cam.x += edge / 2 - (l + r) / 2;
+  look();
+}
+function showPad() {
+  sheet?.destroy(); // which tells the others your cursor has gone
+  sheet = null;
+  const c = cards.get(padOn);
+  $("pad-card").textContent = c ? nameOf(c) : "";
+  for (const tab of $("pad-tabs").children) tab.setAttribute("aria-selected", tab.dataset.page === padPage);
+  const page = $("pad-sheet");
+  page.replaceChildren();
+  page.dataset.hand = padPage === "mine" ? playerHands[me] || "" : "";
+  const say = (words) => { $("pad-said").textContent = words; $("pad-said").hidden = !words; };
+  if (past) {
+    signal({ op: "pad", id: "" });
+    if (padPage === "mine") return say("Your own pad isn't kept day by day. Go back to the live board to read it.");
+    make("div", "then", page).textContent = pads[padOn]?.text || "";
+    return say(c ? (pads[padOn]?.text ? "" : "Nothing on the pad yet then.") : "This card wasn't on the board then.");
+  }
+  if (padPage === "mine" && !you) {
+    signal({ op: "pad", id: "" });
+    return say("Your own pad needs your personal link. Ask your DM for it. Nobody else can read what you write there.");
+  }
+  say(padPage === "mine" ? "Only you can read this page." : "");
+  sheet = Pad.mount(page, {
+    name: me || "Someone",
+    color: INKS[colorFor(me)],
+    hint: padPage === "mine" ? "Just for you…" : "Everything else the party knows about this…",
+    send: (op, update) => signal({ op, update }),
+    handOf: padPage === "party" ? (name) => playerHands[name] || "" : null, // the party's page is in everyone's own hand
+  });
+  joinPad();
+}
+const joinPad = (update) => signal({ op: "pad", page: padPage, id: padOn, ...(update && { update }) });
+function closePad() {
+  if (!padOn) return;
+  const id = padOn;
+  sheet?.destroy();
+  sheet = padOn = null;
+  $("pad").hidden = true;
+  document.body.classList.remove("padding");
+  signal({ op: "pad", id: "" });
+  reportWriting();
+  if (cards.has(id)) drawCard(id);
+}
+$("pad-close").onclick = closePad;
+$("pad-card").onclick = () => {
+  if (!padOn || !cards.has(padOn)) return;
+  flyToCard(padOn);
+  clearOfPad(padOn);
+};
+$("pad-tabs").onclick = ({ target }) => {
+  const tab = target.closest("[data-page]");
+  if (tab && padOn) openPad(padOn, tab.dataset.page, true);
+};
+$("pad-sheet").addEventListener("focusin", reportWriting);
+$("pad-sheet").addEventListener("focusout", reportWriting);
+
 /* ---- names and messages ---- */
 let toastTimer;
 function toast(text, undo) {
@@ -1955,6 +2081,7 @@ function setHand(name, hand) {
   playerHands[name] = hand;
   cards.forEach((c, id) => { if (c.author === name) els.get(id).card.dataset.hand = hand; });
   inkAll();
+  sheet?.redraw();
   offerHands();
 }
 function offerHands() {

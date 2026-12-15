@@ -1,15 +1,18 @@
 """Shared evidence board: cards and red string, live over WebSocket.
 
 A board is one JSON file named after its secret key. Anyone with the link
-/b/<key> can edit, unless the board also has a password. There are no accounts.
+/b/<key> can edit, unless the board also has a password. There are no accounts,
+but each player can have a personal link to the pages only they can read.
 
     python board.py new "Case name" --people Ann:red,Bob:blue
+    python board.py link [key] Name
     python board.py password [key]
     python board.py export [key]
     python board.py serve
 """
 import argparse
 import asyncio
+import base64
 import getpass
 import hashlib
 import hmac
@@ -24,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
+from pycrdt import Doc, Text
 
 DATA = Path(os.environ.get("BOARD_DATA", "data"))
 WEB = Path(__file__).parent / "web"
@@ -39,6 +43,8 @@ LIMITS = {"card": 1000, "string": 3000, "area": 100}
 MAX_HANDS = 100  # names with a handwriting of their own
 MAX_MOVES = 500  # cards in one message
 KEEP_BACKUPS = 60
+PAD_LIMIT = 20000  # characters on one card's pad
+PARTY = ""  # whose pad: the party's, or a player's name
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
@@ -133,7 +139,14 @@ class Board:
         self.state = json.loads(self.path.read_text())
         self.state.setdefault("areas", {})  # boards from before areas
         self.state.setdefault("hands", {})  # name -> handwriting, for those who chose one
+        self.state.setdefault("pads", {})  # card id -> the party pad's words, for search, recap and export
         self.clients = {}  # websocket -> display name
+        self.verified = {}  # websocket -> the name its personal link proves
+        self.reading = {}  # websocket -> (whose, card id) of the pad it has open
+        self.docs = {}     # (whose, card id) -> pycrdt Doc
+        self.pad_files = {}  # whose -> {card id: saved update}
+        self.pad_dirty = set()  # (whose, card id) not saved yet
+        self.pad_news = set()   # card ids whose party pad changed since everyone was told
         self.writing = {}  # websocket -> id of the card being written on
         self.trash = {}    # id -> (kind, the card or string, strings cut with it, notes taped under it), for undo
         self.saver = None
@@ -287,6 +300,14 @@ class Board:
             for old in sorted(today.parent.glob(f"{self.key}-*.json"))[:-KEEP_BACKUPS]:
                 old.unlink()
         write(self.path, self.state)
+        touched = {whose for whose, _ in self.pad_dirty}
+        for whose, id_ in self.pad_dirty:
+            self.pad_files[whose][id_] = base64.b64encode(self.docs[(whose, id_)].get_update()).decode()
+        self.pad_dirty.clear()
+        for whose in touched:
+            path = self.pad_path(whose)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write(path, self.pad_files[whose])
 
     def days(self):
         """The saved copies, oldest first: each is the board as that day's first edit found it."""
@@ -304,6 +325,10 @@ class Board:
             await asyncio.sleep(1)
             self.saver = None
             self.save()
+            if self.pad_news:
+                news = {id_: self.state["pads"][id_] for id_ in self.pad_news if id_ in self.state["pads"]}
+                self.pad_news.clear()
+                await self.send({"ev": "pads", "pads": news})
         if self.saver is None:
             self.saver = asyncio.create_task(later())
 
@@ -330,7 +355,8 @@ class Board:
         """Handle what only matters right now and is never saved."""
         op = msg.get("op")
         if op == "who":
-            self.clients[ws] = text(30)(msg.get("name")).strip()
+            # A personal link settles who you are.
+            self.clients[ws] = self.verified.get(ws) or text(30)(msg.get("name")).strip()
             await self.send_people()
             await self.send_writing()
         elif op == "writing":
@@ -344,6 +370,95 @@ class Board:
         else:
             return False
         return True
+
+    # Pads: longer notes behind a card, one the party shares and one for each player alone.
+    # Each is a Yjs document that browsers edit at once; the server merges what they send
+    # and passes it on. Only the party's words go into the board itself, where the page,
+    # backups and export can see them. A player's own pad never leaves its file except
+    # to a browser holding that player's personal link.
+    def pad_path(self, whose):
+        name = "party" if whose == PARTY else "player-" + hashlib.sha256(whose.encode()).hexdigest()[:24]
+        return DATA / "pads" / self.key / f"{name}.json"
+
+    def pad(self, whose, id_):
+        if (whose, id_) not in self.docs:
+            if whose not in self.pad_files:
+                try:
+                    self.pad_files[whose] = json.loads(self.pad_path(whose).read_text())
+                except FileNotFoundError:
+                    self.pad_files[whose] = {}
+            doc = Doc()
+            doc.get("pad", type=Text)
+            if saved := self.pad_files[whose].get(id_):
+                doc.apply_update(base64.b64decode(saved))
+            self.docs[(whose, id_)] = doc
+        return self.docs[(whose, id_)]
+
+    def _merge(self, key, update, who):
+        doc = self.pad(*key)
+        try:
+            # Tried on a copy first: a merged edit can't be taken back.
+            probe = Doc()
+            probe.apply_update(doc.get_update())
+            probe.apply_update(update)
+            words = str(probe.get("pad", type=Text))
+        except Exception as err:
+            raise ValueError("bad pad edit") from err
+        if len(words) > PAD_LIMIT:
+            raise ValueError("that pad is full")
+        before = str(doc.get("pad", type=Text))
+        doc.apply_update(update)
+        self.pad_dirty.add(key)
+        whose, id_ = key
+        if whose == PARTY and words != before:
+            self.state["pads"][id_] = {"text": words, "updated": now(), "by": who}
+            self.pad_news.add(id_)
+        self.save_soon()
+
+    async def handle_pad(self, ws, msg):
+        """Open a pad, edit it, or say where your cursor is. False for anything else."""
+        op = msg.get("op")
+        if op not in ("pad", "pad-edit", "pad-aware"):
+            return False
+        if op == "pad":
+            self.reading.pop(ws, None)
+            if not msg.get("id"):
+                return True  # closed it
+            id_ = matches(ID)(msg["id"])
+            if msg.get("page") == "party":
+                whose = PARTY
+            elif not (whose := self.verified.get(ws)):
+                raise ValueError("your own pad needs your personal link")
+            if id_ not in self.state["cards"]:
+                raise ValueError("that card isn't on the board")
+            key = (whose, id_)
+            # A browser coming back sends what it wrote while away.
+            if msg.get("update"):
+                update = unpack(msg["update"])
+                self._merge(key, update, self.clients.get(ws) or "Someone")
+                await self._pass_on(ws, key, "pad-edit", msg["update"])
+            self.reading[ws] = key
+            await ws.send_json({"ev": "pad", "page": "party" if whose == PARTY else "mine", "id": id_,
+                                "update": base64.b64encode(self.pad(*key).get_update()).decode()})
+            return True
+        key = self.reading.get(ws)
+        if not key:
+            return True  # it closed while this was on its way
+        if op == "pad-edit":
+            self._merge(key, unpack(msg.get("update")), self.clients.get(ws) or "Someone")
+        else:
+            unpack(msg.get("update"))
+        await self._pass_on(ws, key, op, msg["update"])
+        return True
+
+    async def _pass_on(self, ws, key, op, update):
+        page = "party" if key[0] == PARTY else "mine"
+        for other, reading in list(self.reading.items()):
+            if other is not ws and reading == key:
+                try:
+                    await asyncio.wait_for(other.send_json({"ev": op, "page": page, "id": key[1], "update": update}), 5)
+                except (ConnectionError, RuntimeError, asyncio.TimeoutError):
+                    self.reading.pop(other, None)
 
     def export(self):
         """The board as a reader wants it: strings carry the titles they join."""
@@ -364,6 +479,24 @@ class Board:
             return [a["title"] for a in self.state["areas"].values()
                     if a["title"] and a["x"] <= x <= a["x"] + a["w"] and a["y"] <= y <= a["y"] + a["h"]]
 
+        def written(id_):
+            """The party pad as runs of who wrote what. Words from before pads were signed have no name."""
+            if not self.state["pads"].get(id_, {}).get("text"):
+                return []
+            runs = []
+            for words, attrs in self.pad(PARTY, id_).get("pad", type=Text).diff():
+                by = (attrs or {}).get("by", "")
+                if runs and runs[-1]["by"] == by:
+                    runs[-1]["text"] += words
+                else:
+                    runs.append({"by": by, "text": words})
+            return runs
+
+        def pad(card):
+            meta = self.state["pads"].get(card["id"], {})
+            return {"pad": meta.get("text", ""), "pad_updated": meta.get("updated", "") if meta.get("text") else "",
+                    "pad_by": written(card["id"])}
+
         strings = [{**s, "color": shade(s), "from_title": name(s["from"]), "to_title": name(s["to"])}
                    for s in self.state["strings"].values()]
         tied = {i for s in strings for i in (s["from"], s["to"])}
@@ -373,9 +506,12 @@ class Board:
             "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string; "
                      "'stamp' is the players' verdict; 'question' marks what they still want answered; "
                      "'important' is what they circled; 'on' is the card a note is taped under, added later; "
-                     "'areas' are the labeled parts of the board a card is in.",
+                     "'areas' are the labeled parts of the board a card is in; "
+                     "'pad' is the party's longer notes behind a card, 'pad_updated' when they last changed "
+                     "(a card's own 'updated' doesn't count its pad), and 'pad_by' who wrote which words; "
+                     "an empty 'by' is from before pads recorded it. Each player's own pad is never exported.",
             "cards": [{"stamp": "", "question": False, "important": False, "on": "", **c, "color": shade(c), "loose": c["id"] not in tied and not c.get("on"),
-                       "areas": holding(c)}
+                       "areas": holding(c), **pad(c)}
                       for c in cards.values()],
             "strings": strings,
         }
@@ -385,6 +521,56 @@ def write(path, state):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, indent=1, ensure_ascii=False))
     tmp.replace(path)
+
+
+def unpack(v):
+    if not isinstance(v, str):
+        raise ValueError("bad pad edit")
+    try:
+        return base64.b64decode(v, validate=True)
+    except ValueError as err:
+        raise ValueError("bad pad edit") from err
+
+
+# Personal links: one per player, for the pad only they can read. Like the password,
+# they live beside the board as hashes, so neither the page nor the export has them.
+def people_path(key):
+    return DATA / f"{key}.people"
+
+
+def read_people(key):
+    try:
+        return json.loads(people_path(key).read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def hashed(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def issue_link(key, name):
+    """A new personal link for this name. Any earlier one stops working."""
+    name = text(30)(name).strip()
+    if not name:
+        raise ValueError("a personal link needs a name")
+    token = secrets.token_urlsafe(18)
+    people = read_people(key)
+    people[name] = hashed(token)
+    path = people_path(key)
+    tmp = path.with_suffix(".peopletmp")
+    tmp.touch(mode=0o600)
+    tmp.write_text(json.dumps(people, indent=1, ensure_ascii=False))
+    tmp.replace(path)
+    return f"/b/{key}/me/{token}"
+
+
+def holder(key, token):
+    """Whose personal link this is, or nobody's."""
+    if not token:
+        return ""
+    want = hashed(token)
+    return next((name for name, h in read_people(key).items() if hmac.compare_digest(h, want)), "")
 
 
 # The password lives beside the board, not in it, so it can't reach the page or
@@ -491,6 +677,19 @@ async def unlock(request):
     raise done
 
 
+async def personal(request):
+    """A player's own link: it leaves a cookie that opens their pad, then goes to the board."""
+    board = find(request, guard=False)
+    token = request.match_info["token"]
+    if not holder(board.key, token):
+        raise web.HTTPNotFound(text="That personal link was replaced. Ask your DM for the new one.")
+    done = web.HTTPSeeOther(f"/b/{board.key}")
+    done.set_cookie("me", token, max_age=400 * 86400, path=f"/b/{board.key}",
+                    httponly=True, samesite="Lax",
+                    secure=request.headers.get("X-Forwarded-Proto") == "https")
+    raise done
+
+
 async def asset(request):
     return web.FileResponse(WEB / request.match_info["name"])
 
@@ -523,10 +722,13 @@ async def live(request):
     board = find(request)
     if len(board.clients) >= 40:
         raise web.HTTPServiceUnavailable(text="Too many people on this board.")
-    ws = web.WebSocketResponse(heartbeat=25, max_msg_size=32 * 1024)
+    ws = web.WebSocketResponse(heartbeat=25, max_msg_size=256 * 1024)  # a whole pad, coming back online
+    you = holder(board.key, request.cookies.get("me", ""))
     await ws.prepare(request)
-    await ws.send_json({"ev": "state", **board.state})
-    board.clients[ws] = ""
+    await ws.send_json({"ev": "state", **board.state, "you": you})
+    board.clients[ws] = you
+    if you:
+        board.verified[ws] = you
     try:
         async for raw in ws:
             if raw.type != WSMsgType.TEXT:
@@ -535,7 +737,7 @@ async def live(request):
                 msg = json.loads(raw.data)
                 if not isinstance(msg, dict):
                     raise ValueError("bad message")
-                if await board.signal(ws, msg):
+                if await board.signal(ws, msg) or await board.handle_pad(ws, msg):
                     continue
                 events = board.apply(msg, board.clients.get(ws) or "Someone")
             except (ValueError, TypeError) as err:
@@ -550,6 +752,8 @@ async def live(request):
                 await board.send(event, skip=ws if mine else None)
     finally:
         board.clients.pop(ws, None)
+        board.verified.pop(ws, None)
+        board.reading.pop(ws, None)
         board.writing.pop(ws, None)
         await board.send_people()
         await board.send_writing()
@@ -593,12 +797,13 @@ def make_app():
     app.add_routes([
         web.get("/", front),
         web.get("/healthz", healthz),
-        web.get(r"/static/{name:(?:board\.js|board\.css|unlock\.js)}", asset),
+        web.get(r"/static/{name:(?:board\.js|board\.css|unlock\.js|vendor/pad\.js)}", asset),
         web.get(rf"/static/fonts/{{name:(?:{'|'.join(HANDS)})}}.woff2", font),
         web.get("/b/{key}", page),
         web.get("/b/{key}/unlock", back),
         web.post("/b/{key}/unlock", unlock),
         web.get("/b/{key}/live", live),
+        web.get("/b/{key}/me/{token}", personal),
         web.get("/b/{key}/export.json", export),
         web.get("/b/{key}/days", days),
         web.get(r"/b/{key}/days/{day:\d{4}-\d\d-\d\d}", day),
@@ -649,14 +854,23 @@ if __name__ == "__main__":
     new.add_argument("--people", default="", help="names offered on first visit, e.g. Ann:red,Bob:blue")
     for name in ("password", "export"):
         sub.add_parser(name).add_argument("key", nargs="?")
+    link = sub.add_parser("link", help="give a player a new personal link, for the pad only they can read")
+    link.add_argument("key", nargs="?")
+    link.add_argument("name")
     args = cli.parse_args()
     if args.cmd == "new":
         pairs = [[x.strip() for x in p.partition(":")[::2]] for p in args.people.split(",") if p.strip()]
         if bad := [c for _, c in pairs if c and c not in COLORS]:
             sys.exit(f"Unknown color {bad[0]}. Use one of: {', '.join(COLORS)}.")
-        print("/b/" + create(args.name, [n for n, _ in pairs], {n: c for n, c in pairs if c}))
+        key = create(args.name, [n for n, _ in pairs], {n: c for n, c in pairs if c})
+        print("/b/" + key)
+        for n, _ in pairs:
+            print(f"  {n}: {issue_link(key, n)}")
     elif args.cmd == "password":
         ask_password(pick(args.key))
+    elif args.cmd == "link":
+        print(issue_link(pick(args.key), args.name))
+        print("Any earlier link for that name stops working.")
     elif args.cmd == "export":
         print(json.dumps(Board(pick(args.key)).export(), indent=2, ensure_ascii=False))
     else:

@@ -123,6 +123,19 @@
 
 <div id="mentions" role="listbox" aria-label="Cards to mention" hidden></div>
 
+<aside id="pad" aria-label="Pad" hidden>
+  <header>
+    <button type="button" id="pad-card" title="Go to this card"></button>
+    <button type="button" id="pad-close" aria-label="Close the pad" title="Close (Esc)">&times;</button>
+  </header>
+  <div id="pad-tabs" role="tablist" aria-label="Whose pad">
+    <button type="button" role="tab" data-page="party">Party</button>
+    <button type="button" role="tab" data-page="mine">Only mine</button>
+  </div>
+  <div id="pad-sheet" role="tabpanel"></div>
+  <p id="pad-said" role="status" hidden></p>
+</aside>
+
 <div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
 
 <dialog id="who">
@@ -182,6 +195,7 @@
       <dt>Drag a pin to a card</dt><dd>Tie them together</dd>
       <dt>Drag a pin to the cork</dt><dd>New card, already tied</dd>
       <dt>Right-click a card</dt><dd>Change its category, color it, stamp it, add a note, mark it important or an open question, or copy a link to it</dd>
+      <dt>Pad, on a card, or <kbd>P</kbd></dt><dd>Longer notes behind the card: a page the party writes together, and one only you can read</dd>
       <dt>+ Note, on a card</dt><dd>Tape a note under it, yours or anyone's, to add to it without rewriting it. Drag a note away to make it a card of its own, or onto another card to tape it there</dd>
       <dt>Click a card's category</dt><dd>Change it, say from Person to Group</dd>
       <dt>Shift-drag, or Shift-click</dt><dd>Select several cards, to move, tidy, stamp or remove together</dd>
@@ -199,6 +213,7 @@
     <button type="submit">Got it</button>
   </form>
 </dialog>
+<script src="/static/vendor/pad.js"></script>
 <script src="/static/board.js"></script>
 </body>
 </html>
