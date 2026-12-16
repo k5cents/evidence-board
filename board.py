@@ -380,19 +380,33 @@ class Board:
         name = "party" if whose == PARTY else "player-" + hashlib.sha256(whose.encode()).hexdigest()[:24]
         return DATA / "pads" / self.key / f"{name}.json"
 
+    def pad_file(self, whose):
+        if whose not in self.pad_files:
+            try:
+                self.pad_files[whose] = json.loads(self.pad_path(whose).read_text())
+            except FileNotFoundError:
+                self.pad_files[whose] = {}
+        return self.pad_files[whose]
+
     def pad(self, whose, id_):
         if (whose, id_) not in self.docs:
-            if whose not in self.pad_files:
-                try:
-                    self.pad_files[whose] = json.loads(self.pad_path(whose).read_text())
-                except FileNotFoundError:
-                    self.pad_files[whose] = {}
+            self.pad_file(whose)
             doc = Doc()
             doc.get("pad", type=Text)
             if saved := self.pad_files[whose].get(id_):
                 doc.apply_update(base64.b64decode(saved))
             self.docs[(whose, id_)] = doc
         return self.docs[(whose, id_)]
+
+    def own_pages(self, whose):
+        """Which cards on the board have words on this player's own pad, and how each begins."""
+        ids = set(self.pad_file(whose)) | {id_ for w, id_ in self.docs if w == whose}
+        pages = {}
+        for id_ in ids & set(self.state["cards"]):
+            words = str(self.pad(whose, id_).get("pad", type=Text)).strip()
+            if words:
+                pages[id_] = words.split("\n")[0][:120]
+        return pages
 
     def _merge(self, key, update, who):
         doc = self.pad(*key)
@@ -418,8 +432,13 @@ class Board:
     async def handle_pad(self, ws, msg):
         """Open a pad, edit it, or say where your cursor is. False for anything else."""
         op = msg.get("op")
-        if op not in ("pad", "pad-edit", "pad-aware"):
+        if op not in ("pad", "pad-edit", "pad-aware", "pad-list"):
             return False
+        if op == "pad-list":  # the contents of your own pad, for browsing it
+            if not (whose := self.verified.get(ws)):
+                raise ValueError("your own pad needs your personal link")
+            await ws.send_json({"ev": "pad-list", "pages": self.own_pages(whose)})
+            return True
         if op == "pad":
             self.reading.pop(ws, None)
             if not msg.get("id"):

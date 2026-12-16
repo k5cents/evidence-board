@@ -109,6 +109,8 @@ function receive(msg) {
     if (padOn && !cards.has(padOn)) closePad();
     else if (sheet) joinPad(sheet.whole()); // back online: what you wrote while away goes too
     else if (padOn) showPad();
+    else if (!$("pad").hidden) openPads();
+    if (you) signal({ op: "pad-list" });
   } else if (msg.ev === "put") {
     const store = storeOf(msg.kind);
     const item = msg.item;
@@ -140,6 +142,10 @@ function receive(msg) {
   } else if (msg.ev === "pads") {
     Object.assign(past ? past.pads : pads, msg.pads);
     if (!past) Object.keys(msg.pads).forEach((id) => cards.has(id) && drawCard(id));
+    if (!past) padTurned();
+  } else if (msg.ev === "pad-list") {
+    ownPages = msg.pages;
+    padTurned();
   } else if (msg.ev === "error") {
     toast(`That didn't save: ${msg.text}.`);
   }
@@ -514,6 +520,7 @@ function dropCard(id) {
   eraseCard(id);
   cards.delete(id);
   if (id === padOn) closePad();
+  else padTurned();
   notes.forEach((n) => dropCard(n.id)); // the server takes them too
   if (on) tapeDown(on);
   stringsOf(id).forEach((s) => dropString(s.id));
@@ -1588,9 +1595,9 @@ addEventListener("keydown", (e) => {
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
     e.preventDefault();
     choose([...cards.keys()].filter(shown));
-  } else if (e.key.toLowerCase() === "p" && !e.ctrlKey && !e.metaKey && !e.altKey && picked) {
+  } else if (e.key.toLowerCase() === "p" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
-    openPad(picked, padPage, true);
+    picked ? openPad(picked, padPage, true) : openPads();
   } else if ((e.key === "Delete" || e.key === "Backspace") && chosen().length && !drag) {
     e.preventDefault();
     removeCards(chosen());
@@ -1878,6 +1885,7 @@ const swapIn = (board) => {
   pads = board.pads || {};
   redrawAll();
   if (padOn) showPad();
+  else if (!$("pad").hidden) showContents();
 };
 function keepUp(msg) {
   if (msg.ev === "move") {
@@ -1961,6 +1969,7 @@ $("leave").onclick = leavePast;
    needs your personal link, and only your browsers ever get it ---- */
 const INKS = { red: "#b3161b", blue: "#1d5fb0", green: "#1f7a3a", yellow: "#b98a0b", purple: "#74389a", white: "#7a7466" };
 let padOn = null, padPage = "party", sheet = null; // the card whose pad is open, which page, and its editor
+let ownPages = null; // card id -> how it begins, of the cards with words on your own pad, once the server says
 function openPad(id, page = padPage, focus = false) {
   id = rootOf(id);
   if (!cards.has(id)) return;
@@ -1969,6 +1978,7 @@ function openPad(id, page = padPage, focus = false) {
     padOn = id;
     padPage = page;
     $("pad").hidden = false;
+    $("open-pads").setAttribute("aria-pressed", true);
     document.body.classList.add("padding");
     if (was && cards.has(was)) drawCard(was);
     drawCard(id);
@@ -1976,6 +1986,79 @@ function openPad(id, page = padPage, focus = false) {
   }
   clearOfPad(id);
   if (focus) sheet?.focus();
+}
+/* The pages with words on them, on the party's pad or your own, in order of the cards' names.
+   The page you're on stays in the list while it's blank, so you can flip on from it. */
+function padPages(page = padPage) {
+  const begun = page === "party" ? Object.keys(pads).filter((id) => pads[id]?.text.trim()) : Object.keys(ownPages || {});
+  const ids = new Set(begun.filter((id) => cards.has(id) && !slipOf(id)));
+  if (padOn && page === padPage) ids.add(padOn);
+  return [...ids].sort((a, b) => nameOf(cards.get(a)).localeCompare(nameOf(cards.get(b)), undefined, { sensitivity: "base" }) || a.localeCompare(b));
+}
+/* The pad on its own, open at its contents: every card with something written behind it. */
+function openPads(page = padPage) {
+  const was = padOn;
+  sheet?.destroy();
+  sheet = padOn = null;
+  padPage = page;
+  if (was && cards.has(was)) drawCard(was);
+  $("pad").hidden = false;
+  $("open-pads").setAttribute("aria-pressed", true);
+  document.body.classList.add("padding");
+  if (!past) signal({ op: "pad", id: "" });
+  reportWriting();
+  if (page === "mine" && you && !past) signal({ op: "pad-list" });
+  showContents();
+  $("pad-sheet").querySelector("button")?.focus();
+}
+function showContents() {
+  $("pad").classList.add("contents");
+  $("pad-card").textContent = "All the pads";
+  $("pad-card").title = "";
+  for (const tab of $("pad-tabs").children) tab.setAttribute("aria-selected", tab.dataset.page === padPage);
+  const page = $("pad-sheet");
+  page.replaceChildren();
+  delete page.dataset.hand;
+  const say = (words) => { $("pad-said").textContent = words; $("pad-said").hidden = !words; };
+  if (padPage === "mine" && past) return say("Your own pad isn't kept day by day. Go back to the live board to read it.");
+  if (padPage === "mine" && !you) return say("Your own pad needs your personal link. Ask your DM for it. Nobody else can read what you write there.");
+  if (padPage === "mine" && !ownPages) return say("Turning the pages…");
+  const ids = padPages();
+  if (!ids.length) return say(padPage === "mine" ? "Nothing on your own pad yet. Open one from a card's top-right corner." : "Nothing on the party's pad yet. Open one from a card's top-right corner.");
+  say(`${ids.length} ${ids.length === 1 ? "page" : "pages"}${padPage === "mine" ? ", only you can read them" : ""}`);
+  const list = make("ol", "index", page);
+  for (const id of ids) {
+    const b = make("button", "", make("li", "", list));
+    b.type = "button";
+    b.dataset.color = colorOf(cards.get(id));
+    make("b", "", b).textContent = nameOf(cards.get(id));
+    const words = padPage === "party" ? pads[id].text.trim().split("\n")[0] : ownPages[id];
+    make("span", "", b).textContent = words;
+    if (padPage === "party" && pads[id].by) b.title = `Last written by ${pads[id].by}`;
+    b.onclick = () => turnPad(id);
+  }
+}
+/* Go to a page of the pad, and to its card on the board. */
+function turnPad(id) {
+  if (!cards.has(id)) return;
+  if (shown(id)) flyToCard(id);
+  openPad(id, padPage);
+  $("pad-next").focus({ preventScroll: true });
+}
+/* Something on the pads changed: keep the contents and the page count right. */
+function padTurned() {
+  if ($("pad").hidden) return;
+  padOn ? showFlips() : showContents();
+}
+function flipPad(by) {
+  const ids = padPages(), at = ids.indexOf(padOn);
+  if (padOn && ids[at + by]) turnPad(ids[at + by]);
+}
+function showFlips() {
+  const ids = padPages(), at = ids.indexOf(padOn);
+  $("pad-prev").disabled = !padOn || at <= 0;
+  $("pad-next").disabled = !padOn || at < 0 || at >= ids.length - 1;
+  $("pad-count").textContent = padOn && at >= 0 && (padPage === "party" || ownPages) ? `${at + 1} of ${ids.length}` : "";
 }
 /* Slide the board so the pad doesn't cover the card it's about. */
 function clearOfPad(id) {
@@ -1992,7 +2075,10 @@ function showPad() {
   sheet?.destroy(); // which tells the others your cursor has gone
   sheet = null;
   const c = cards.get(padOn);
+  $("pad").classList.remove("contents");
   $("pad-card").textContent = c ? nameOf(c) : "";
+  $("pad-card").title = "Go to this card";
+  showFlips();
   for (const tab of $("pad-tabs").children) tab.setAttribute("aria-selected", tab.dataset.page === padPage);
   const page = $("pad-sheet");
   page.replaceChildren();
@@ -2009,6 +2095,7 @@ function showPad() {
     return say("Your own pad needs your personal link. Ask your DM for it. Nobody else can read what you write there.");
   }
   say(padPage === "mine" ? "Only you can read this page." : "");
+  if (padPage === "mine") signal({ op: "pad-list" }); // so the page you just left is in the contents
   sheet = Pad.mount(page, {
     name: me || "Someone",
     color: INKS[colorFor(me)],
@@ -2020,17 +2107,23 @@ function showPad() {
 }
 const joinPad = (update) => signal({ op: "pad", page: padPage, id: padOn, ...(update && { update }) });
 function closePad() {
-  if (!padOn) return;
+  if ($("pad").hidden) return;
   const id = padOn;
   sheet?.destroy();
   sheet = padOn = null;
   $("pad").hidden = true;
+  $("pad").classList.remove("contents");
+  $("open-pads").setAttribute("aria-pressed", false);
   document.body.classList.remove("padding");
   signal({ op: "pad", id: "" });
   reportWriting();
-  if (cards.has(id)) drawCard(id);
+  if (id && cards.has(id)) drawCard(id);
 }
 $("pad-close").onclick = closePad;
+$("pad-index").onclick = () => openPads();
+$("pad-prev").onclick = () => flipPad(-1);
+$("pad-next").onclick = () => flipPad(1);
+$("open-pads").onclick = () => (padOn || $("pad").hidden ? openPads() : closePad());
 $("pad-card").onclick = () => {
   if (!padOn || !cards.has(padOn)) return;
   flyToCard(padOn);
@@ -2038,8 +2131,16 @@ $("pad-card").onclick = () => {
 };
 $("pad-tabs").onclick = ({ target }) => {
   const tab = target.closest("[data-page]");
-  if (tab && padOn) openPad(padOn, tab.dataset.page, true);
+  if (!tab) return;
+  if (padOn) openPad(padOn, tab.dataset.page, true);
+  else openPads(tab.dataset.page);
 };
+/* Alt and the arrows flip the pages, even while you write */
+$("pad").addEventListener("keydown", (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || !["ArrowLeft", "ArrowRight"].includes(e.key) || !padOn) return;
+  e.preventDefault();
+  flipPad(e.key === "ArrowLeft" ? -1 : 1);
+});
 $("pad-sheet").addEventListener("focusin", reportWriting);
 $("pad-sheet").addEventListener("focusout", reportWriting);
 

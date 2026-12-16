@@ -235,7 +235,8 @@ nav > [aria-pressed=true] { background: var(--paper); color: var(--ink); }
 }
 @media (max-width: 480px) {
   nav > * { padding: 10px; font-size: 14px; }
-  #add > * { padding: 10px 6px; font-size: 13px; }
+  #add > *, #tools > * { padding: 10px 6px; font-size: 13px; white-space: nowrap; }
+  #tools { right: 8px; }
 }
 
 #filters { inset: auto 12px 70px auto; max-height: calc(100dvh - 140px); overflow-y: auto; margin: 0; padding: 12px 14px 14px; width: min(340px, calc(100vw - 24px)); background: var(--iron); color: var(--paper); border: 1px solid var(--brass); }
@@ -343,6 +344,14 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 #pad-card { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 0; text-align: left; color: var(--brass); font-weight: 700; font-size: 16px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pad-card:hover { text-decoration: underline; }
+#pad-index { border: 0; background: none; font-size: 18px; min-width: 40px; min-height: 44px; margin-left: -10px; }
+#pad.contents #pad-index, #pad.contents #pad-flips { display: none; }
+#pad.contents #pad-card { cursor: default; text-decoration: none; }
+#pad-flips { display: flex; align-items: center; }
+#pad-flips button { border: 0; background: none; font-size: 26px; line-height: 1; min-width: 36px; min-height: 44px; }
+#pad-flips button:disabled { opacity: .3; }
+#pad-count { font-size: 12px; opacity: .75; white-space: nowrap; }
+#pad-count:empty { display: none; }
 #pad-close { border: 0; background: none; font-size: 24px; line-height: 1; min-width: 44px; min-height: 44px; }
 #pad-tabs { display: flex; gap: 4px; padding: 0 10px; }
 #pad-tabs button { border: 0; padding: 8px 14px; background: #ffffff1a; font-size: 14px; }
@@ -371,3 +380,12 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 #pad-sheet .cm-placeholder { color: #1d2a4a80; }
 #pad-sheet .cm-ySelectionInfo { font: 700 11px/1.2 system-ui, sans-serif; padding: 1px 4px; }
 #pad-sheet .then { height: 100%; overflow-y: auto; padding: var(--rule) 14px var(--rule) 58px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* the pad's contents: one line for each page with something on it */
+#pad-sheet .index { height: 100%; overflow-y: auto; margin: 0; padding: var(--rule) 14px var(--rule) 58px; list-style: none;
+  background: repeating-linear-gradient(to bottom, transparent 0 calc(var(--rule) * 2 - 1px), #8fb6dc 0 calc(var(--rule) * 2)) local; }
+#pad-sheet .index button { display: grid; width: 100%; height: calc(var(--rule) * 2); padding: 0 4px; border: 0; background: none; color: inherit; text-align: left;
+  line-height: var(--rule); border-left: 5px solid var(--c, transparent); padding-left: 8px; }
+#pad-sheet .index button:hover, #pad-sheet .index button:focus-visible { background: #f2d24b55; outline: none; }
+#pad-sheet .index b, #pad-sheet .index span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pad-sheet .index b { font: 700 15px/var(--rule) system-ui, sans-serif; }
+#pad-sheet .index span { font-size: 17px; line-height: calc(var(--rule) - 4px); }
