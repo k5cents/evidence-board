@@ -249,6 +249,7 @@ body:not(.past) :is(.card:hover, .card.picked, .card:focus-within) .by { display
   background: var(--iron); color: var(--paper); border: 1px solid var(--brass); box-shadow: 0 6px 24px #0009;
 }
 #add:popover-open { display: grid; }
+#add.here { inset: auto; }
 #add > * { border: 0; background: none; color: inherit; padding: 10px 14px; text-align: left; min-height: 40px; }
 #add > * + * { border-top: 1px solid #ffffff26; }
 #add > *:hover, #add > *:focus-visible { background: #ffffff1f; outline: none; }
