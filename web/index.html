@@ -17,7 +17,7 @@
     <div id="pins"></div>
   </div>
   <div id="pings" aria-hidden="true"></div>
-  <p id="empty" hidden>Nothing pinned yet. Add a card below, or double-click the cork.</p>
+  <p id="empty" hidden>Nothing pinned yet. Add a card with the + button, or double-click the cork.</p>
 </main>
 
 <header id="plate">
@@ -26,7 +26,6 @@
     <button id="my-hand" type="button" title="Choose the handwriting on your cards" hidden>Handwriting</button></p>
   <p id="news" hidden><button type="button" id="next-new" title="Go to the next card that changed since you last looked"></button>
     <button type="button" id="all-seen">Mark all seen</button></p>
-  <p id="asks" hidden><button type="button" id="next-ask" title="Go to the next card marked as an open question"></button></p>
 </header>
 <div id="corner">
   <p id="offline" role="status" hidden>Connection lost. Keep working; changes will send when it's back.</p>
@@ -57,24 +56,24 @@
 </div>
 <div id="arrows"></div>
 
-<nav id="add" aria-label="Add a card">
-  <button type="button" data-type="note">Note</button>
-  <button type="button" data-type="person">Person</button>
-  <button type="button" data-type="group">Group</button>
-  <button type="button" data-type="place">Place</button>
-  <button type="button" data-type="clue">Clue</button>
-  <button type="button" data-type="theory">Theory</button>
-  <button type="button" id="new-area" aria-pressed="false" title="Draw a labeled area on the cork">Area</button>
-</nav>
+<button type="button" id="new" popovertarget="add" aria-label="Add a card" title="Add a card"></button>
+<div id="add" popover role="menu" aria-label="Add a card">
+  <button type="button" role="menuitem" data-type="note">Note</button>
+  <button type="button" role="menuitem" data-type="person">Person</button>
+  <button type="button" role="menuitem" data-type="group">Group</button>
+  <button type="button" role="menuitem" data-type="place">Place</button>
+  <button type="button" role="menuitem" data-type="clue">Clue</button>
+  <button type="button" role="menuitem" data-type="theory">Theory</button>
+  <button type="button" role="menuitem" id="new-area" aria-pressed="false" title="Draw a labeled area on the cork">Area<small>Drag on the cork to draw it</small></button>
+</div>
 <nav id="tools" aria-label="View">
-  <button type="button" id="out" aria-label="Zoom out">&minus;</button>
-  <button type="button" id="in" aria-label="Zoom in">+</button>
+  <div class="zoom"><button type="button" id="in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" id="out" aria-label="Zoom out" title="Zoom out">&minus;</button></div>
   <button type="button" id="fit">Show all</button>
   <button type="button" id="search" title="Search (/)">Search</button>
   <button type="button" id="filter" popovertarget="filters" aria-pressed="false" title="Show only some cards">Filter</button>
   <button type="button" id="open-pads" aria-pressed="false" title="Read through the pads (P)">Pads</button>
   <button type="button" popovertarget="more">More</button>
-  <button type="button" id="help" aria-label="How to use the board">?</button>
+  <button type="button" id="help" title="How to use the board">Help</button>
 </nav>
 
 <div id="filters" popover>
