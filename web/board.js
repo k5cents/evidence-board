@@ -615,6 +615,7 @@ function drawAreas(on) {
   $("new-area").setAttribute("aria-pressed", on);
 }
 $("new-area").onclick = () => {
+  $("add").hidePopover();
   drawAreas(!drawing);
   if (drawing) toast("Drag on the cork to draw the area.");
 };
@@ -1076,7 +1077,6 @@ let following = null, linking = null, steps = 1, hits = [], hit = -1, lighting =
 function relight() {
   lighting ||= requestAnimationFrame(() => {
     lighting = 0;
-    countQuestions();
     showFilter();
     const words = $("finder").hidden ? "" : $("find").value.trim().toLowerCase();
     if (linking) showChain();
@@ -1250,21 +1250,6 @@ $("next-new").onclick = () => {
   if (next) flyToCard(next);
 };
 $("all-seen").onclick = () => [...fresh].forEach(markSeen);
-
-/* ---- open questions: cards marked as something still to find out ---- */
-let asked = null;
-const questions = () => [...cards.values()].filter((c) => c.question)
-  .sort((a, b) => ((a.created || "~") < (b.created || "~") ? -1 : 1)).map((c) => c.id);
-function countQuestions() {
-  const n = past ? 0 : questions().length;
-  $("asks").hidden = !n;
-  $("next-ask").textContent = `${n} open question${n === 1 ? "" : "s"}`;
-}
-$("next-ask").onclick = () => {
-  const all = questions();
-  asked = all[(all.indexOf(asked) + 1) % all.length];
-  if (asked) flyToCard(asked);
-};
 
 /* ---- filter: show only some cards, just for you. Rows narrow each other; choices in a row add up ---- */
 const MARKS = { important: "Important", question: "Open questions" };
@@ -1627,14 +1612,32 @@ function addCard(type, x, y) {
   return id;
 }
 $("add").addEventListener("click", (e) => {
-  const type = e.target.dataset.type;
+  const type = e.target.closest("[data-type]")?.dataset.type;
   if (!type) return;
+  $("add").hidePopover();
   const p = toWorld(innerWidth / 2, innerHeight / 2 - 60);
   while ([...cards.values()].some((c) => Math.abs(c.x - p.x + 100) < 20 && Math.abs(c.y - p.y) < 20)) {
     p.x += 30;
     p.y += 30;
   }
   addCard(type, p.x - 100, p.y);
+});
+
+$("add").addEventListener("toggle", (e) => {
+  const open = e.newState === "open";
+  $("new").classList.toggle("open", open);
+  $("new").setAttribute("aria-expanded", open);
+  if (open) {
+    if (drawing) drawAreas(false); // the + also cancels a half-started area
+    $("add").querySelector("button").focus();
+  }
+});
+$("add").addEventListener("keydown", (e) => {
+  const items = [...$("add").querySelectorAll("button")], i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+  }
 });
 
 /* ---- paste: text on the cork becomes cards ---- */
