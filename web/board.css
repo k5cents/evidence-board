@@ -353,8 +353,10 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 #pad-count { font-size: 12px; opacity: .75; white-space: nowrap; }
 #pad-count:empty { display: none; }
 #pad-close { border: 0; background: none; font-size: 24px; line-height: 1; min-width: 44px; min-height: 44px; }
-#pad-tabs { display: flex; gap: 4px; padding: 0 10px; }
-#pad-tabs button { border: 0; padding: 8px 14px; background: #ffffff1a; font-size: 14px; }
+#pad-tabs { display: flex; gap: 4px; padding: 0 10px; overflow-x: auto; scrollbar-width: none; }
+#pad-tabs button { flex: none; border: 0; padding: 8px 14px; background: #ffffff1a; font-size: 14px; white-space: nowrap; }
+#pad-tabs [data-page^="player:"] { font-style: italic; }
+#pad-sheet .then i { opacity: .55; }
 #pad-tabs [aria-selected=true] { background: #f2d24b; color: var(--ink); font-weight: 700; }
 #pad-said { margin: -10px 10px 10px; padding: 8px 12px 8px 58px; background: #fdf7c3; color: #1d2a4a; font-size: 13px; border-top: 2px solid #8fb6dc; }
 #pad-sheet {

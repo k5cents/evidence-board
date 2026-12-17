@@ -11,7 +11,7 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 **Build the board**
 
 - **Cards** for notes, people, groups, places, clues and theories. Double-click the cork for a quick note. Click a card's category, in its top corner, to change it.
-- **Pads:** click a card's top-right corner, or press `P`, to open a legal pad beside it for what won't fit on the card. The **Party** page is shared, and everyone can write on it at once, with each player's cursor in their color and their words in their handwriting. The **Only mine** page is for each player alone and needs their [personal link](#personal-links). A card with words on its pad has a corner turned down.
+- **Pads:** click a card's top-right corner, or press `P`, to open a legal pad beside it for what won't fit on the card. The **Party** page is shared, and everyone can write on it at once, with each player's cursor in their color and their words in their handwriting. The **Mine** page is for each player alone (and the DM, to read) and needs their [personal link](#personal-links). A card with words on its pad has a corner turned down.
 - **Notes:** tape a note under any card, yours or another player's, to add what you've learned since without rewriting it. Notes hang under the card in the writer's handwriting and move with it. Drag one away to make it a card of its own.
 - **String:** drag from one pin to another, then label it or mark it a hunch. Drag to empty cork for a new card that's already tied.
 - **Paste** text onto the cork to make one card, or a card per line.
@@ -60,7 +60,11 @@ The last command prints the board's path, `/b/<key>`, and a personal link for ea
 
 Each player's own pages need a personal link, `/b/<key>/me/<token>`. Opening it once leaves a cookie in that browser, so send each player theirs privately and have them open it on every device they use. The link also settles who they are on the board: they can't pick a different name, and nobody else can open their pages by picking theirs. Anyone can still type a player's name in the name box, though, so cards can still be signed with someone else's name.
 
-A player's own pages are private from the other players, not from whoever runs the server, who can read the files. Tell your players that.
+A player's own pages are private from the other players, not from the DM or whoever runs the server, who can read the files. Tell your players that.
+
+### The DM's link
+
+`python board.py link --dm` makes a link for the DM. Opened once, it leaves its own cookie, so the same browser can hold a player's link too. The DM's pad then has a tab for each player with a personal link, besides Party (and Mine, if the DM holds a player's link). A player's tab shows their own pages as they write, and Pads lists them to read through. The DM can't write on them, and the players don't see the DM reading. A player given a link after the DM's page loaded shows up once it reloads.
 
 Without Docker:
 
@@ -93,8 +97,9 @@ Run these with `docker compose exec evidence-board` in front. With more than one
 - **`python board.py password`** sets, changes or (if left empty) removes the password. It applies at once. Devices are remembered for 180 days, and changing the password signs them out on their next page load. Restart the container to cut off pages already open. Ten wrong tries from one address means a ten-minute wait.
 - **`python board.py export`** prints the same JSON as More > Export, without needing the password.
 - **`python board.py link Name`** makes a new personal link for that player. Their old one stops working, and so do the cookies it left once those pages reload. Their pages stay as they were.
+- **`python board.py link --dm`** makes a new link for the DM, and the old one stops working the same way.
 
-Everything is in `data/`: `<key>.json` is the board, `<key>.lock` its hashed password and `<key>.people` the hashed personal links. `pads/<key>/` holds the pads: `party.json`, and a `player-….json` for each player's own. `backups/` keeps a copy of the board from the start of each active day, up to 60, and recap and rewind read from those. The board file includes the party's pads as plain text, so the backups include them too. The players' own pads aren't backed up, so back up `data/` yourself. To replace a leaked link, stop the server, rename both to a new key, and start it again.
+Everything is in `data/`: `<key>.json` is the board, `<key>.lock` its hashed password and `<key>.people` the hashed personal links, `<key>.dm` the DM's. `pads/<key>/` holds the pads: `party.json`, and a `player-….json` for each player's own. `backups/` keeps a copy of the board from the start of each active day, up to 60, and recap and rewind read from those. The board file includes the party's pads as plain text, so the backups include them too. The players' own pads aren't backed up, so back up `data/` yourself. To replace a leaked link, stop the server, rename both to a new key, and start it again.
 
 ## Tests
 
