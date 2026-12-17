@@ -44,9 +44,10 @@ class BoardTest(AioHTTPTestCase):
         self.url = "/b/" + board.create("Case", ["Ann"])
         return board.make_app()
 
-    async def join(self, name, link=""):
-        token = link.rsplit("/", 1)[-1]
-        ws = await self.client.ws_connect(self.url + "/live", headers={"Cookie": f"me={token}"} if token else None)
+    async def join(self, name, link="", dm=""):
+        token, dm = link.rsplit("/", 1)[-1], dm.rsplit("/", 1)[-1]
+        cookies = "; ".join(f"{k}={v}" for k, v in (("me", token), ("dm", dm)) if v)
+        ws = await self.client.ws_connect(self.url + "/live", headers={"Cookie": cookies} if cookies else None)
         state = await ws.receive_json()
         self.assertEqual(state["ev"], "state")
         await ws.send_json({"op": "who", "name": name})
@@ -479,6 +480,49 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(again.own_pages("Bob"), {A: "Bob's own."})
         self.assertEqual(str(again.pad("Ann", A).get("pad", type=Text)), "Ireena is the one.")
         self.assertEqual(str(again.pad("Bob", A).get("pad", type=Text)), "Bob's own.")
+
+    async def test_the_dm_link_reads_every_players_own_pad_and_writes_on_none(self):
+        key = self.url[3:]
+        ann_link = board.issue_link(key, "Ann")
+        board.issue_link(key, "Bob")
+        dm_link = board.issue_dm_link(key)
+        r = await self.client.get(dm_link, allow_redirects=False)
+        self.assertEqual((r.status, r.headers["Location"]), (303, self.url))
+        self.assertIn("dm=", r.headers["Set-Cookie"])
+        self.client.session.cookie_jar.clear()  # each below says which links it holds
+        ann, state = await self.join("Ann", ann_link)
+        self.assertNotIn("players", state)
+        dm, state = await self.join("Dee", dm=dm_link)
+        self.assertEqual((state["you"], state["players"]), ("", ["Ann", "Bob"]))
+        mixed, state = await self.join("Bob", board.issue_link(key, "Bob"), dm=dm_link)  # a DM who also plays
+        self.assertEqual((state["you"], state["players"]), ("Bob", ["Ann"]))
+        await ann.send_json(new(A))
+        await self.until(dm, "put")
+        await ann.send_json({"op": "pad", "page": "mine", "id": A})
+        await self.until(ann, "pad")
+        await dm.send_json({"op": "pad-peek", "player": "Ann", "id": A})
+        self.assertEqual((await self.until(dm, "pad-peek"))["text"], "")
+        await ann.send_json({"op": "pad-edit", "update": typed("Ireena is the one.")})
+        got = await self.until(dm, "pad-peek")
+        self.assertEqual((got["player"], got["id"], got["text"]), ("Ann", A, "Ireena is the one."))
+        await dm.send_json({"op": "pad-list", "player": "Ann"})
+        self.assertEqual((await self.until(dm, "pad-list"))["pages"], {A: "Ireena is the one."})
+        # Nobody else can, the DM can't write there, and only players with links have pads to read.
+        for ws, op in ((ann, {"op": "pad-peek", "player": "Bob", "id": A}), (ann, {"op": "pad-list", "player": "Bob"}),
+                       (dm, {"op": "pad-peek", "player": "Zed", "id": A}),
+                       (dm, {"op": "pad", "page": "mine", "id": A})):
+            await ws.send_json(op)
+            self.assertIn("error", (await self.until(ws, "error"))["ev"])
+        await dm.send_json({"op": "pad-edit", "update": typed("DM was here.")})  # reading nothing: dropped
+        await dm.send_json({"op": "pad-peek", "id": ""})
+        await ann.send_json({"op": "pad-edit", "update": typed(" More.")})
+        await ann.send_json({"op": "ping", "x": 0, "y": 0})
+        while (msg := await dm.receive_json(timeout=2))["ev"] != "ping":
+            self.assertNotEqual(msg["ev"], "pad-peek")  # stopped reading, so not told
+        self.assertNotIn("DM was here", str(self.app[board.BOARDS][key].pad("Ann", A).get("pad", type=Text)))
+        board.issue_dm_link(key)
+        self.assertEqual((await self.client.get(dm_link, allow_redirects=False)).status, 404)
+        self.assertFalse(board.is_dm(key, dm_link.rsplit("/", 1)[-1]))
 
     async def test_a_pad_has_a_limit_and_refuses_nonsense(self):
         ann, _ = await self.join("Ann")

@@ -85,6 +85,10 @@ function receive(msg) {
     $("name").textContent = document.title = msg.name;
     playerColors = msg.colors || {};
     you = msg.you || "";
+    players = msg.players || null;
+    lists = {};
+    peeking = false; // the server forgot, with the old connection
+    showTabs();
     if (you && you !== me) setName(you);
     $("me").disabled = Boolean(you);
     $("me").title = you ? "Your personal link says who you are" : "Change your name";
@@ -144,8 +148,17 @@ function receive(msg) {
     if (!past) Object.keys(msg.pads).forEach((id) => cards.has(id) && drawCard(id));
     if (!past) padTurned();
   } else if (msg.ev === "pad-list") {
-    ownPages = msg.pages;
+    lists[msg.player ? `player:${msg.player}` : "mine"] = msg.pages;
     padTurned();
+  } else if (msg.ev === "pad-peek") {
+    const page = `player:${msg.player}`, list = (lists[page] ||= {}), words = msg.text.trim();
+    if (words) list[msg.id] = words.split("\n")[0].slice(0, 120);
+    else delete list[msg.id];
+    if (padPage !== page || padOn !== msg.id || !peeking) return;
+    const then = $("pad-sheet").querySelector(".then");
+    if (then) then.textContent = msg.text;
+    if (!words) then?.replaceChildren(Object.assign(make("i", ""), { textContent: `Nothing on ${msg.player}'s page yet.` }));
+    showFlips();
   } else if (msg.ev === "error") {
     toast(`That didn't save: ${msg.text}.`);
   }
@@ -1966,10 +1979,43 @@ $("open-rewind").onclick = rewind;
 $("leave").onclick = leavePast;
 
 /* ---- pads: longer notes behind a card. The party's page is shared as you type; your own page
-   needs your personal link, and only your browsers ever get it ---- */
+   needs your personal link, and only your browsers and the DM's ever get it. The DM's link
+   adds a tab for each player, whose pages the DM can read but not write on ---- */
 const INKS = { red: "#b3161b", blue: "#1d5fb0", green: "#1f7a3a", yellow: "#b98a0b", purple: "#74389a", white: "#7a7466" };
 let padOn = null, padPage = "party", sheet = null; // the card whose pad is open, which page, and its editor
-let ownPages = null; // card id -> how it begins, of the cards with words on your own pad, once the server says
+let lists = {};      // "mine" or "player:Name" -> {card id: how it begins} of the pages with words on them, once the server says
+let players = null;  // with the DM's link: the players whose own pads you can read
+let peeking = false; // reading a player's page, which the server keeps up to date
+const playerOf = (page) => (page.startsWith("player:") ? page.slice(7) : "");
+function askList(page) {
+  if (past) return;
+  const who = playerOf(page);
+  if (who && players?.includes(who)) signal({ op: "pad-list", player: who });
+  else if (page === "mine" && you) signal({ op: "pad-list" });
+}
+function stopPeek() {
+  if (peeking) signal({ op: "pad-peek", id: "" });
+  peeking = false;
+}
+/* Party, Mine, and for the DM one tab for each player. */
+function showTabs() {
+  const pages = ["party", ...(players && !you ? [] : ["mine"]), ...(players || []).map((p) => `player:${p}`)];
+  if (!pages.includes(padPage)) {
+    padPage = "party";
+    if (padOn) showPad();
+    else if (!$("pad").hidden) showContents();
+  }
+  $("pad-tabs").replaceChildren(...pages.map((page) => {
+    const tab = make("button", "");
+    tab.type = "button";
+    tab.setAttribute("role", "tab");
+    tab.dataset.page = page;
+    tab.textContent = page === "party" ? "Party" : page === "mine" ? "Mine" : playerOf(page);
+    if (playerOf(page)) tab.title = `${playerOf(page)}'s own pad. Only they and you can read it.`;
+    tab.setAttribute("aria-selected", page === padPage);
+    return tab;
+  }));
+}
 function openPad(id, page = padPage, focus = false) {
   id = rootOf(id);
   if (!cards.has(id)) return;
@@ -1990,7 +2036,7 @@ function openPad(id, page = padPage, focus = false) {
 /* The pages with words on them, on the party's pad or your own, in order of the cards' names.
    The page you're on stays in the list while it's blank, so you can flip on from it. */
 function padPages(page = padPage) {
-  const begun = page === "party" ? Object.keys(pads).filter((id) => pads[id]?.text.trim()) : Object.keys(ownPages || {});
+  const begun = page === "party" ? Object.keys(pads).filter((id) => pads[id]?.text.trim()) : Object.keys(lists[page] || {});
   const ids = new Set(begun.filter((id) => cards.has(id) && !slipOf(id)));
   if (padOn && page === padPage) ids.add(padOn);
   return [...ids].sort((a, b) => nameOf(cards.get(a)).localeCompare(nameOf(cards.get(b)), undefined, { sensitivity: "base" }) || a.localeCompare(b));
@@ -1999,6 +2045,7 @@ function padPages(page = padPage) {
 function openPads(page = padPage) {
   const was = padOn;
   sheet?.destroy();
+  stopPeek();
   sheet = padOn = null;
   padPage = page;
   if (was && cards.has(was)) drawCard(was);
@@ -2007,7 +2054,7 @@ function openPads(page = padPage) {
   document.body.classList.add("padding");
   if (!past) signal({ op: "pad", id: "" });
   reportWriting();
-  if (page === "mine" && you && !past) signal({ op: "pad-list" });
+  askList(page);
   showContents();
   $("pad-sheet").querySelector("button")?.focus();
 }
@@ -2020,19 +2067,23 @@ function showContents() {
   page.replaceChildren();
   delete page.dataset.hand;
   const say = (words) => { $("pad-said").textContent = words; $("pad-said").hidden = !words; };
-  if (padPage === "mine" && past) return say("Your own pad isn't kept day by day. Go back to the live board to read it.");
-  if (padPage === "mine" && !you) return say("Your own pad needs your personal link. Ask your DM for it. Nobody else can read what you write there.");
-  if (padPage === "mine" && !ownPages) return say("Turning the pages…");
+  const who = playerOf(padPage);
+  if (padPage !== "party" && past) return say(notKept(who));
+  if (padPage === "mine" && !you) return say(NO_LINK);
+  if (padPage !== "party" && !lists[padPage]) return say("Turning the pages…");
   const ids = padPages();
-  if (!ids.length) return say(padPage === "mine" ? "Nothing on your own pad yet. Open one from a card's top-right corner." : "Nothing on the party's pad yet. Open one from a card's top-right corner.");
-  say(`${ids.length} ${ids.length === 1 ? "page" : "pages"}${padPage === "mine" ? ", only you can read them" : ""}`);
+  if (!ids.length) {
+    return say(who ? `Nothing on ${who}'s own pad yet.` : `Nothing on ${padPage === "mine" ? "your own" : "the party's"} pad yet. Open one from a card's top-right corner.`);
+  }
+  const whose = who ? `, only ${who} and you can read them` : padPage === "mine" ? ", only you and your DM can read them" : "";
+  say(`${ids.length} ${ids.length === 1 ? "page" : "pages"}${whose}`);
   const list = make("ol", "index", page);
   for (const id of ids) {
     const b = make("button", "", make("li", "", list));
     b.type = "button";
     b.dataset.color = colorOf(cards.get(id));
     make("b", "", b).textContent = nameOf(cards.get(id));
-    const words = padPage === "party" ? pads[id].text.trim().split("\n")[0] : ownPages[id];
+    const words = padPage === "party" ? pads[id].text.trim().split("\n")[0] : lists[padPage][id];
     make("span", "", b).textContent = words;
     if (padPage === "party" && pads[id].by) b.title = `Last written by ${pads[id].by}`;
     b.onclick = () => turnPad(id);
@@ -2058,7 +2109,7 @@ function showFlips() {
   const ids = padPages(), at = ids.indexOf(padOn);
   $("pad-prev").disabled = !padOn || at <= 0;
   $("pad-next").disabled = !padOn || at < 0 || at >= ids.length - 1;
-  $("pad-count").textContent = padOn && at >= 0 && (padPage === "party" || ownPages) ? `${at + 1} of ${ids.length}` : "";
+  $("pad-count").textContent = padOn && at >= 0 && (padPage === "party" || lists[padPage]) ? `${at + 1} of ${ids.length}` : "";
 }
 /* Slide the board so the pad doesn't cover the card it's about. */
 function clearOfPad(id) {
@@ -2074,6 +2125,8 @@ function clearOfPad(id) {
 function showPad() {
   sheet?.destroy(); // which tells the others your cursor has gone
   sheet = null;
+  stopPeek();
+  const who = playerOf(padPage);
   const c = cards.get(padOn);
   $("pad").classList.remove("contents");
   $("pad-card").textContent = c ? nameOf(c) : "";
@@ -2082,34 +2135,44 @@ function showPad() {
   for (const tab of $("pad-tabs").children) tab.setAttribute("aria-selected", tab.dataset.page === padPage);
   const page = $("pad-sheet");
   page.replaceChildren();
-  page.dataset.hand = padPage === "mine" ? playerHands[me] || "" : "";
+  page.dataset.hand = padPage === "mine" ? playerHands[me] || "" : who ? playerHands[who] || "" : "";
   const say = (words) => { $("pad-said").textContent = words; $("pad-said").hidden = !words; };
   if (past) {
     signal({ op: "pad", id: "" });
-    if (padPage === "mine") return say("Your own pad isn't kept day by day. Go back to the live board to read it.");
+    if (padPage !== "party") return say(notKept(who));
     make("div", "then", page).textContent = pads[padOn]?.text || "";
     return say(c ? (pads[padOn]?.text ? "" : "Nothing on the pad yet then.") : "This card wasn't on the board then.");
   }
   if (padPage === "mine" && !you) {
     signal({ op: "pad", id: "" });
-    return say("Your own pad needs your personal link. Ask your DM for it. Nobody else can read what you write there.");
+    return say(NO_LINK);
   }
-  say(padPage === "mine" ? "Only you can read this page." : "");
-  if (padPage === "mine") signal({ op: "pad-list" }); // so the page you just left is in the contents
+  askList(padPage); // so the page you just left is in the contents
+  if (who) { // a player's own page, for the DM to read: just its words, as the player writes them
+    signal({ op: "pad", id: "" });
+    make("div", "then", page);
+    signal({ op: "pad-peek", player: who, id: padOn });
+    peeking = true;
+    return say(`${who}'s own page. Only ${who} and you can read it, and only ${who} can write on it.`);
+  }
+  say(padPage === "mine" ? "Only you and your DM can read this page." : "");
   sheet = Pad.mount(page, {
     name: me || "Someone",
     color: INKS[colorFor(me)],
-    hint: padPage === "mine" ? "Just for you…" : "Everything else the party knows about this…",
+    hint: padPage === "mine" ? "Your own notes…" : "Everything else the party knows about this…",
     send: (op, update) => signal({ op, update }),
     handOf: padPage === "party" ? (name) => playerHands[name] || "" : null, // the party's page is in everyone's own hand
   });
   joinPad();
 }
+const NO_LINK = "Your own pad needs your personal link. Ask your DM for it. Nobody but you and your DM can read what you write there.";
+const notKept = (who) => `${who ? `${who}'s` : "Your"} own pad isn't kept day by day. Go back to the live board to read it.`;
 const joinPad = (update) => signal({ op: "pad", page: padPage, id: padOn, ...(update && { update }) });
 function closePad() {
   if ($("pad").hidden) return;
   const id = padOn;
   sheet?.destroy();
+  stopPeek();
   sheet = padOn = null;
   $("pad").hidden = true;
   $("pad").classList.remove("contents");

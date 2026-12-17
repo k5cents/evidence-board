@@ -143,6 +143,8 @@ class Board:
         self.clients = {}  # websocket -> display name
         self.verified = {}  # websocket -> the name its personal link proves
         self.reading = {}  # websocket -> (whose, card id) of the pad it has open
+        self.dms = set()   # websockets holding the DM's link, who can read every player's own pad
+        self.peeking = {}  # DM websocket -> (player, card id) of the player's page it's reading
         self.docs = {}     # (whose, card id) -> pycrdt Doc
         self.pad_files = {}  # whose -> {card id: saved update}
         self.pad_dirty = set()  # (whose, card id) not saved yet
@@ -432,12 +434,26 @@ class Board:
     async def handle_pad(self, ws, msg):
         """Open a pad, edit it, or say where your cursor is. False for anything else."""
         op = msg.get("op")
-        if op not in ("pad", "pad-edit", "pad-aware", "pad-list"):
+        if op not in ("pad", "pad-edit", "pad-aware", "pad-list", "pad-peek"):
             return False
-        if op == "pad-list":  # the contents of your own pad, for browsing it
-            if not (whose := self.verified.get(ws)):
+        if op == "pad-list":  # the contents of your own pad, or for the DM a player's, for browsing it
+            if msg.get("player") is not None:
+                player = self._player(ws, msg["player"])
+                await ws.send_json({"ev": "pad-list", "player": player, "pages": self.own_pages(player)})
+            elif not (whose := self.verified.get(ws)):
                 raise ValueError("your own pad needs your personal link")
-            await ws.send_json({"ev": "pad-list", "pages": self.own_pages(whose)})
+            else:
+                await ws.send_json({"ev": "pad-list", "pages": self.own_pages(whose)})
+            return True
+        if op == "pad-peek":  # the DM reading a player's own page: its words, kept up to date
+            self.peeking.pop(ws, None)
+            if not msg.get("id"):
+                return True  # stopped reading
+            key = (self._player(ws, msg.get("player")), matches(ID)(msg["id"]))
+            if key[1] not in self.state["cards"]:
+                raise ValueError("that card isn't on the board")
+            self.peeking[ws] = key
+            await self._show_peekers(key, [ws])
             return True
         if op == "pad":
             self.reading.pop(ws, None)
@@ -456,6 +472,7 @@ class Board:
                 update = unpack(msg["update"])
                 self._merge(key, update, self.clients.get(ws) or "Someone")
                 await self._pass_on(ws, key, "pad-edit", msg["update"])
+                await self._show_peekers(key)
             self.reading[ws] = key
             await ws.send_json({"ev": "pad", "page": "party" if whose == PARTY else "mine", "id": id_,
                                 "update": base64.b64encode(self.pad(*key).get_update()).decode()})
@@ -465,10 +482,30 @@ class Board:
             return True  # it closed while this was on its way
         if op == "pad-edit":
             self._merge(key, unpack(msg.get("update")), self.clients.get(ws) or "Someone")
+            await self._show_peekers(key)
         else:
             unpack(msg.get("update"))
         await self._pass_on(ws, key, op, msg["update"])
         return True
+
+    def _player(self, ws, player):
+        """The player whose own pad the DM asks for. Only the DM's link can, and only for a player with a link."""
+        if ws not in self.dms:
+            raise ValueError("only the DM's link can read the players' pads")
+        if not isinstance(player, str) or player not in read_people(self.key):
+            raise ValueError("no player by that name has a personal link")
+        return player
+
+    async def _show_peekers(self, key, only=None):
+        """Send the DM the words on a player's page they're reading. The party's page they read like anyone."""
+        if key[0] == PARTY:
+            return
+        words = str(self.pad(*key).get("pad", type=Text))
+        for dm in only or [w for w, k in list(self.peeking.items()) if k == key]:
+            try:
+                await asyncio.wait_for(dm.send_json({"ev": "pad-peek", "player": key[0], "id": key[1], "text": words}), 5)
+            except (ConnectionError, RuntimeError, asyncio.TimeoutError):
+                pass
 
     async def _pass_on(self, ws, key, op, update):
         page = "party" if key[0] == PARTY else "mine"
@@ -582,6 +619,31 @@ def issue_link(key, name):
     tmp.write_text(json.dumps(people, indent=1, ensure_ascii=False))
     tmp.replace(path)
     return f"/b/{key}/me/{token}"
+
+
+def dm_path(key):
+    return DATA / f"{key}.dm"
+
+
+def issue_dm_link(key):
+    """A new link for the DM, who can read every player's own pad. Any earlier one stops working."""
+    token = secrets.token_urlsafe(18)
+    path = dm_path(key)
+    tmp = path.with_suffix(".dmtmp")
+    tmp.touch(mode=0o600)
+    tmp.write_text(json.dumps({"hash": hashed(token)}))
+    tmp.replace(path)
+    return f"/b/{key}/me/{token}"
+
+
+def is_dm(key, token):
+    if not token:
+        return False
+    try:
+        want = json.loads(dm_path(key).read_text())["hash"]
+    except FileNotFoundError:
+        return False
+    return hmac.compare_digest(want, hashed(token))
 
 
 def holder(key, token):
@@ -700,10 +762,12 @@ async def personal(request):
     """A player's own link: it leaves a cookie that opens their pad, then goes to the board."""
     board = find(request, guard=False)
     token = request.match_info["token"]
-    if not holder(board.key, token):
+    # The DM's link has a cookie of its own, so the DM can hold a player's link too.
+    cookie = "me" if holder(board.key, token) else "dm" if is_dm(board.key, token) else None
+    if not cookie:
         raise web.HTTPNotFound(text="That personal link was replaced. Ask your DM for the new one.")
     done = web.HTTPSeeOther(f"/b/{board.key}")
-    done.set_cookie("me", token, max_age=400 * 86400, path=f"/b/{board.key}",
+    done.set_cookie(cookie, token, max_age=400 * 86400, path=f"/b/{board.key}",
                     httponly=True, samesite="Lax",
                     secure=request.headers.get("X-Forwarded-Proto") == "https")
     raise done
@@ -743,11 +807,16 @@ async def live(request):
         raise web.HTTPServiceUnavailable(text="Too many people on this board.")
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=256 * 1024)  # a whole pad, coming back online
     you = holder(board.key, request.cookies.get("me", ""))
+    dm = is_dm(board.key, request.cookies.get("dm", ""))
     await ws.prepare(request)
-    await ws.send_json({"ev": "state", **board.state, "you": you})
+    # The DM is told whose own pads there are to read: everyone with a personal link but themselves.
+    players = sorted((p for p in read_people(board.key) if p != you), key=str.casefold) if dm else None
+    await ws.send_json({"ev": "state", **board.state, "you": you, **({"players": players} if dm else {})})
     board.clients[ws] = you
     if you:
         board.verified[ws] = you
+    if dm:
+        board.dms.add(ws)
     try:
         async for raw in ws:
             if raw.type != WSMsgType.TEXT:
@@ -772,6 +841,8 @@ async def live(request):
     finally:
         board.clients.pop(ws, None)
         board.verified.pop(ws, None)
+        board.dms.discard(ws)
+        board.peeking.pop(ws, None)
         board.reading.pop(ws, None)
         board.writing.pop(ws, None)
         await board.send_people()
@@ -873,9 +944,10 @@ if __name__ == "__main__":
     new.add_argument("--people", default="", help="names offered on first visit, e.g. Ann:red,Bob:blue")
     for name in ("password", "export"):
         sub.add_parser(name).add_argument("key", nargs="?")
-    link = sub.add_parser("link", help="give a player a new personal link, for the pad only they can read")
+    link = sub.add_parser("link", help="give a player a new personal link, for the pad only they (and the DM) can read")
     link.add_argument("key", nargs="?")
-    link.add_argument("name")
+    link.add_argument("name", nargs="?")
+    link.add_argument("--dm", action="store_true", help="instead, a new link for the DM, who can read every player's pad")
     args = cli.parse_args()
     if args.cmd == "new":
         pairs = [[x.strip() for x in p.partition(":")[::2]] for p in args.people.split(",") if p.strip()]
@@ -887,7 +959,14 @@ if __name__ == "__main__":
             print(f"  {n}: {issue_link(key, n)}")
     elif args.cmd == "password":
         ask_password(pick(args.key))
+    elif args.cmd == "link" and args.dm:
+        if args.name:
+            sys.exit("The DM's link has no name: board.py link [key] --dm")
+        print(issue_dm_link(pick(args.key)))
+        print("This one reads every player's own pad. Any earlier DM link stops working.")
     elif args.cmd == "link":
+        if not args.name:
+            sys.exit("Say whose link: board.py link Name, or board.py link --dm for the DM's.")
         print(issue_link(pick(args.key), args.name))
         print("Any earlier link for that name stops working.")
     elif args.cmd == "export":
