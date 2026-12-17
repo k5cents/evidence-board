@@ -47,7 +47,7 @@ PAD_LIMIT = 20000  # characters on one card's pad
 PARTY = ""  # whose pad: the party's, or a player's name
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    "connect-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 )
 
 
@@ -895,7 +895,7 @@ def make_app():
     app.add_routes([
         web.get("/", front),
         web.get("/healthz", healthz),
-        web.get(r"/static/{name:(?:board\.js|board\.css|unlock\.js|vendor/pad\.js)}", asset),
+        web.get(r"/static/{name:(?:board\.js|board\.css|unlock\.js|vendor/pad\.js|favicon\.svg)}", asset),
         web.get(rf"/static/fonts/{{name:(?:{'|'.join(HANDS)})}}.woff2", font),
         web.get("/b/{key}", page),
         web.get("/b/{key}/unlock", back),
