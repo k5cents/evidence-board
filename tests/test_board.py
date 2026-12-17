@@ -284,6 +284,7 @@ class BoardTest(AioHTTPTestCase):
         page = await self.client.get(self.url)
         self.assertEqual(page.status, 401)
         self.assertEqual((await self.client.get("/static/unlock.js")).status, 200)
+        self.assertEqual((await self.client.get("/static/favicon.svg")).status, 200)
         self.assertNotIn("Case", await page.text())
         (board.DATA / "backups").mkdir()
         (board.DATA / "backups" / f"{key}-2026-01-02.json").write_text('{"name": "Case"}')
