@@ -206,15 +206,29 @@ class BoardTest(AioHTTPTestCase):
         with self.assertRaises(ValueError):
             live.apply({"op": "put", "kind": "card", "id": A, "patch": {"important": 1}}, "Ann")
 
-    async def test_open_questions(self):
+    async def test_questions(self):
         live = board.Board(self.url[3:])
-        live.apply(new(A), "Ann")
-        del live.state["cards"][A]["question"]  # a board from before questions
-        self.assertIs(live.export()["cards"][0]["question"], False)
-        live.apply({"op": "put", "kind": "card", "id": A, "patch": {"question": True}}, "Bob")
-        self.assertIs(live.export()["cards"][0]["question"], True)
-        with self.assertRaises(ValueError):
-            live.apply({"op": "put", "kind": "card", "id": A, "patch": {"question": "yes"}}, "Ann")
+        live.apply(new(A, type="question", title="Where is Ferron"), "Ann")
+        live.apply({"op": "put", "kind": "card", "id": A, "patch": {"stamp": "answered"}}, "Bob")
+        [card] = live.export()["cards"]
+        self.assertEqual((card["type"], card["stamp"]), ("question", "answered"))
+        self.assertNotIn("question", card)
+        live.apply({"op": "put", "kind": "card", "id": A, "patch": {"question": True}}, "Bob")  # an old page's mark
+        self.assertNotIn("question", live.state["cards"][A])
+
+    async def test_open_question_marks_become_question_cards(self):
+        key = self.url[3:]
+        live = board.Board(key)
+        for id_, type_, flag in ((A, "clue", True), (B, "person", True), ("cccccccc", "place", False)):
+            live.apply(new(id_, type=type_, title=id_), "Ann")
+            live.state["cards"][id_]["question"] = flag  # a board from before question cards
+        live.save()
+        live = board.Board(key)
+        cards = live.state["cards"]
+        self.assertFalse(any("question" in c for c in cards.values()))
+        self.assertEqual([cards[i]["type"] for i in (A, B, "cccccccc")], ["question", "person", "place"])
+        self.assertEqual((len(cards), live.state["strings"]), (3, {}))
+        self.assertEqual(json.loads(live.path.read_text())["cards"], cards)  # saved, so it happens once
 
     async def test_earlier_days(self):
         key = self.url[3:]

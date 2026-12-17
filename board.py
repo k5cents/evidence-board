@@ -34,10 +34,10 @@ WEB = Path(__file__).parent / "web"
 KEY = re.compile(r"[A-Za-z0-9_-]{16,40}")
 ID = re.compile(r"[a-z0-9]{6,24}")
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
-TYPES = ("note", "person", "group", "place", "clue", "theory")
+TYPES = ("note", "person", "group", "place", "clue", "question", "theory")
 COLORS = ("red", "blue", "green", "yellow", "purple", "white")
 HANDS = ("draft", "quick", "pen", "script", "slant", "marker", "machine", "book")  # web/fonts
-STAMPS = ("confirmed", "ruled out", "dead")
+STAMPS = ("confirmed", "ruled out", "dead", "answered")
 NO_COLOR = "yellow"  # for names the board has no color for
 LIMITS = {"card": 1000, "string": 3000, "area": 100}
 MAX_HANDS = 100  # names with a handwriting of their own
@@ -120,12 +120,12 @@ def stamp(v):
 
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
-             "x": coord, "y": coord, "color": color, "stamp": stamp, "question": flag, "important": flag, "on": tape},
+             "x": coord, "y": coord, "color": color, "stamp": stamp, "important": flag, "on": tape},
     "string": {"from": matches(ID), "to": matches(ID), "label": text(120), "hunch": flag, "color": color},
     "area": {"title": text(120), "x": coord, "y": coord, "w": size, "h": size, "color": color},
 }
 DEFAULTS = {  # an empty color means the author's own
-    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": "", "question": False,
+    "card": {"type": "note", "title": "", "text": "", "x": 0, "y": 0, "color": "", "stamp": "",
              "important": False, "on": ""},
     "string": {"label": "", "hunch": False, "color": ""},
     "area": {"title": "", "x": 0, "y": 0, "w": 500, "h": 350, "color": ""},
@@ -152,6 +152,17 @@ class Board:
         self.writing = {}  # websocket -> id of the card being written on
         self.trash = {}    # id -> (kind, the card or string, strings cut with it, notes taped under it), for undo
         self.saver = None
+        if self._ask():
+            self.save()
+
+    def _ask(self):
+        """Open questions were once a mark any card could carry; now a question is a card of its own.
+        A marked note or clue becomes one; any other card just loses the mark. True if anything changed."""
+        marked = [c for c in self.state["cards"].values() if "question" in c]
+        for c in marked:
+            if c.pop("question") and c["type"] in ("note", "clue"):
+                c["type"] = "question"
+        return bool(marked)
 
     def items(self, kind):
         return self.state[kind + "s"]
@@ -560,13 +571,14 @@ class Board:
             "board": self.state["name"],
             "exported": now(),
             "about": "Player-made notes. 'hunch' strings are guesses; 'loose' cards have no string; "
-                     "'stamp' is the players' verdict; 'question' marks what they still want answered; "
+                     "'stamp' is the players' verdict; a 'question' card is something they want answered, "
+                     "until it's stamped 'answered'; "
                      "'important' is what they circled; 'on' is the card a note is taped under, added later; "
                      "'areas' are the labeled parts of the board a card is in; "
                      "'pad' is the party's longer notes behind a card, 'pad_updated' when they last changed "
                      "(a card's own 'updated' doesn't count its pad), and 'pad_by' who wrote which words; "
                      "an empty 'by' is from before pads recorded it. Each player's own pad is never exported.",
-            "cards": [{"stamp": "", "question": False, "important": False, "on": "", **c, "color": shade(c), "loose": c["id"] not in tied and not c.get("on"),
+            "cards": [{"stamp": "", "important": False, "on": "", **c, "color": shade(c), "loose": c["id"] not in tied and not c.get("on"),
                        "areas": holding(c), **pad(c)}
                       for c in cards.values()],
             "strings": strings,

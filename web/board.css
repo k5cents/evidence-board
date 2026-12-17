@@ -84,6 +84,7 @@ button { cursor: pointer; }
 .card.group { background: #dfe3c8; }
 .card.place { background: #cfdfe0; }
 .card.clue { background: #f3ead6; border-left: 5px solid #8a6a3a; }
+.card.question { background: #e4e9f4; border-left: 5px solid #1d5fb0; }
 .card.theory { background: #f0c3b4; width: 220px; }
 /* a note taped under a card: smaller, no category or pin, and a strip of tape across the join */
 .card.slip { width: 180px; padding-top: 14px; }
@@ -148,9 +149,10 @@ body:not(.past) :is(.card:hover, .card.picked, .card:focus-within) .by { display
   background: #fffdf6b8;
 }
 [data-stamp=confirmed] .stamp { color: #1c6b34; }
+[data-stamp=answered] .stamp { color: #1d5fb0; }
 .card:hover .stamp, .card.picked .stamp, .card:focus-within .stamp { opacity: .2; } /* the buttons are under it */
 .stamp:empty, .writer:empty { display: none; }
-.card[data-stamp="ruled out"]:not(.dim, .picked, :focus-within), .card.theory[data-stamp=dead]:not(.dim, .picked, :focus-within) { opacity: .55; }
+.card[data-stamp="ruled out"]:not(.dim, .picked, :focus-within), .card.question[data-stamp=answered]:not(.dim, .picked, :focus-within), .card.theory[data-stamp=dead]:not(.dim, .picked, :focus-within) { opacity: .55; }
 .card[data-color] { outline: 3px solid var(--c); outline-offset: 2px; }
 .writer {
   position: absolute; top: 100%; left: -5px; margin-top: 5px; padding: 2px 8px; max-width: 210px;
@@ -304,6 +306,8 @@ input:not([type=checkbox], [type=range]) { width: 100%; font-size: 16px; padding
 #stamps button:first-child { border-color: #1c6b34; color: #1c6b34; }
 #stamps button[aria-pressed=true] { background: #a3181c; color: #fff; }
 #stamps button:first-child[aria-pressed=true] { background: #1c6b34; }
+#stamps button:nth-child(4) { border-color: #1d5fb0; color: #1d5fb0; }
+#stamps button:nth-child(4)[aria-pressed=true] { background: #1d5fb0; color: #fff; }
 #card-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 #card-acts button { border: 1px solid var(--ink); background: none; padding: 4px 9px; font-size: 13px; }
 #mentions { position: fixed; display: grid; min-width: 160px; max-width: 320px; background: var(--paper); box-shadow: 0 6px 24px #000a; }
