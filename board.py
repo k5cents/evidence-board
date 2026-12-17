@@ -601,6 +601,14 @@ def read_people(key):
         return {}
 
 
+def link_token(nbytes):
+    """A random token for a link. It never ends in - or _, which chat apps and
+    terminals tend to leave off when they turn a link into something to click."""
+    while not (token := secrets.token_urlsafe(nbytes))[-1].isalnum():
+        pass
+    return token
+
+
 def hashed(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -610,7 +618,7 @@ def issue_link(key, name):
     name = text(30)(name).strip()
     if not name:
         raise ValueError("a personal link needs a name")
-    token = secrets.token_urlsafe(18)
+    token = link_token(18)
     people = read_people(key)
     people[name] = hashed(token)
     path = people_path(key)
@@ -627,7 +635,7 @@ def dm_path(key):
 
 def issue_dm_link(key):
     """A new link for the DM, who can read every player's own pad. Any earlier one stops working."""
-    token = secrets.token_urlsafe(18)
+    token = link_token(18)
     path = dm_path(key)
     tmp = path.with_suffix(".dmtmp")
     tmp.touch(mode=0o600)
@@ -903,7 +911,7 @@ def make_app():
 
 def create(name, people, colors=None):
     DATA.mkdir(parents=True, exist_ok=True)
-    key = secrets.token_urlsafe(16)
+    key = link_token(16)
     write(DATA / f"{key}.json",
           {"name": name, "people": people, "colors": colors or {}, "created": now(),
            "cards": {}, "strings": {}, "areas": {}, "hands": {}})

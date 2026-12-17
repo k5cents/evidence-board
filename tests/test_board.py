@@ -379,6 +379,13 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(board.holder(key, first.rsplit("/", 1)[-1]), "")
         self.assertNotIn("Ann", (await self.client.get(self.url + "/export.json")).headers.get("Set-Cookie", ""))
 
+    def test_links_end_in_a_letter_or_digit(self):
+        # About 1 in 32 random tokens would end in - or _, and lose it when made clickable.
+        key = self.url[3:]
+        for _ in range(200):
+            for link in (board.issue_link(key, "Ann"), board.issue_dm_link(key), board.link_token(16)):
+                self.assertTrue(link[-1].isalnum(), link)
+
     async def test_a_personal_link_settles_your_name(self):
         link = board.issue_link(self.url[3:], "Ann")
         ann, state = await self.join("Bob", link)
