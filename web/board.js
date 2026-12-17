@@ -916,7 +916,7 @@ $("view").addEventListener("contextmenu", (e) => {
   if (area) showColors("area", area.dataset.id, e.clientX, e.clientY);
   else if (string) showColors("string", string.dataset.string, e.clientX, e.clientY);
   else if (card) showColors("card", card.dataset.id, e.clientX, e.clientY);
-  else if (!e.target.closest("button")) addHere(e.clientX, e.clientY);
+  else if (!e.target.closest("button")) addWhenLetGo(e);
 });
 $("view").addEventListener("dblclick", (e) => {
   if (past || e.altKey || e.target.closest(".card, .pin, .area, button, [data-string]")) return;
@@ -1613,7 +1613,19 @@ function addCard(type, x, y) {
   return id;
 }
 /* Right-click on bare cork: the same menu, at the pointer, and the card goes there. */
-let addAt = null;
+let addAt = null, letGo = null;
+/* A Mac sends the right-click as the button goes down; opened then, the menu would take the
+   release for a click outside it and close. So with a button still held, wait for it to come up. */
+function addWhenLetGo(e) {
+  const { clientX: x, clientY: y } = e;
+  removeEventListener("pointerup", letGo, true);
+  if (!e.buttons) return addHere(x, y);
+  letGo = () => {
+    removeEventListener("pointerup", letGo, true);
+    setTimeout(() => addHere(x, y)); // after the browser has handled the release
+  };
+  addEventListener("pointerup", letGo, true);
+}
 function addHere(x, y) {
   const box = $("add");
   if (box.matches(":popover-open")) box.hidePopover();
