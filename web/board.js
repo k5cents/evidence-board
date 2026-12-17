@@ -7,6 +7,7 @@ const HINTS = {
   group: ["Group", "Name", "Who are they?"],
   place: ["Place", "Where", "What happened here?"],
   clue: ["Clue", "What is it?", "Where did it turn up?"],
+  question: ["Question", "What don't we know?", "What would answer it?"],
   theory: ["Theory", "We think…", "Because…"],
 };
 const cards = new Map();   // id -> card data
@@ -17,7 +18,10 @@ const knots = new Map();   // string id -> its elements
 const plots = new Map();   // area id -> its elements
 const cam = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 const COLORS = ["red", "blue", "green", "yellow", "purple", "white"];
-const STAMPS = ["confirmed", "ruled out", "dead"];
+const STAMPS = ["confirmed", "ruled out", "dead", "answered"];
+const ANSWER = "answered"; // only a question takes this stamp
+/* A question until it's answered. Copies from before question cards marked any card instead. */
+const asking = (c) => (c.type === "question" ? c.stamp !== ANSWER : Boolean(c.question));
 const HANDS = { "": "The usual", draft: "Block letters", quick: "Quick", pen: "Felt tip", script: "Script", slant: "Slanted", marker: "Marker", machine: "Machine", book: "Old book" };
 const nameKey = `board-name:${base}`;
 let playerColors = {}, playerHands = {};
@@ -167,7 +171,7 @@ function applyLocal(m) {
   if (m.op === "move") return setPlaces(m.items);
   if (m.op === "hand") return (playerHands[me] = m.hand);
   const store = storeOf(m.kind);
-  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", question: false, important: false, on: "", author: me, ...m.patch });
+  if (m.op === "new") store.set(m.id, { id: m.id, title: "", text: "", label: "", hunch: false, color: "", stamp: "", important: false, on: "", author: me, ...m.patch });
   if (m.op === "put" && store.has(m.id)) Object.assign(store.get(m.id), m.patch);
   if (m.op === "del") store.delete(m.id);
 }
@@ -215,7 +219,7 @@ function inverse({ op, kind, id, patch }, before) {
   if (op === "del") return { op: "restore", kind, id };
   if (op !== "put") return { op: "del", kind, id, made: op === "new" };
   const now = storeOf(kind).get(id);
-  before ||= Object.fromEntries(Object.keys(patch).map((k) => [k, now[k] ?? (["question", "important"].includes(k) ? false : "")])); // older cards lack some fields
+  before ||= Object.fromEntries(Object.keys(patch).map((k) => [k, now[k] ?? (k === "important" ? false : "")])); // older cards lack some fields
   return { op, kind, id, patch: before, mine: patch };
 }
 function remember(step, run) {
@@ -345,7 +349,6 @@ function drawCard(id) {
   const [kind, t, x] = HINTS[c.type];
   const state = ["held", "picked", "lift", "taped", "chosen", "target", "dim", "found", "off"].filter((k) => e.card.classList.contains(k));
   if (fresh.has(id)) state.push("fresh");
-  if (c.question) state.push("question");
   if (pads[id]?.text.trim()) state.push("padded");
   if (id === padOn) state.push("pad-open");
   const on = slipOf(id);
@@ -375,7 +378,7 @@ function drawCard(id) {
   e.card.dataset.hand = playerHands[c.author] || "";
   e.by.textContent = c.author || "";
   e.pin.dataset.color = colorOf(c);
-  e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}${c.question ? ", an open question" : ""}${c.important ? ", important" : ""}`);
+  e.pin.setAttribute("aria-label", `Tie string from ${c.title || kind}${asking(c) ? ", an open question" : ""}${c.important ? ", important" : ""}`);
   ink(id);
   moveCard(id);
   if (e.on && e.on !== c.on) tapeDown(e.on); // it came untaped, or went to another card
@@ -384,7 +387,7 @@ function drawCard(id) {
   relight();
 }
 /* What's drawn on a card in pen: a circle around an important title, and a question mark after an
-   open one. A card with only text has them there instead. Nothing goes past the card's edge. */
+   open question. A card with only text has them there instead. Nothing goes past the card's edge. */
 const ruler = make("div", "", document.body); // measures words without the tilt and zoom of the real ones
 ruler.id = "ruler";
 ruler.setAttribute("aria-hidden", "true");
@@ -393,8 +396,9 @@ function ink(id) {
   const c = cards.get(id), e = els.get(id), words = ruler.firstChild;
   const said = (f) => (e[f].classList.contains("editing") ? read(e[f]) : c[f]);
   const field = !said("title").trim() && said("text").trim() ? "text" : "title", box = e[field];
-  for (const f of ["title", "text"]) e[f].style.paddingRight = c.question && f === field ? `${c.important ? 34 : 24}px` : ""; // room for the question mark
-  if (!c.important && !c.question) {
+  const ask = asking(c);
+  for (const f of ["title", "text"]) e[f].style.paddingRight = ask && f === field ? `${c.important ? 34 : 24}px` : ""; // room for the question mark
+  if (!c.important && !ask) {
     e.ink?.remove();
     e.ink = null;
     return;
@@ -411,11 +415,11 @@ function ink(id) {
     svg("path", "ring", e.ink);
     svg("path", "ask", e.ink);
   }
-  const [ring, ask] = e.ink.children, tall = lines.length > 1, up = tall ? 6 : 4;
+  const [ring, mark] = e.ink.children, tall = lines.length > 1, up = tall ? 6 : 4;
   ring.setAttribute("d", c.important ? loop(x + all.left - 8, y + all.top - up, all.width + 16, all.height + up * 2, tall ? 0.5 : 0.74, id) : "");
   // Beside the circle if there is one. If not, after the last word and clear of the line above.
   const [qx, qy, h] = c.important ? [all.right + 14, all.top + (all.height - 33) / 2, 29] : tall ? [last.right + 5, last.top - 1, 23] : [last.right + 5, last.top - 7, 29];
-  ask.setAttribute("d", c.question ? hook(x + qx, y + qy, h, id) : "");
+  mark.setAttribute("d", ask ? hook(x + qx, y + qy, h, id) : "");
 }
 const inkAll = () => els.forEach((_, id) => cards.has(id) && ink(id));
 document.fonts.addEventListener("loadingdone", inkAll);
@@ -1253,7 +1257,7 @@ $("next-new").onclick = () => {
 $("all-seen").onclick = () => [...fresh].forEach(markSeen);
 
 /* ---- filter: show only some cards, just for you. Rows narrow each other; choices in a row add up ---- */
-const MARKS = { important: "Important", question: "Open questions" };
+const MARKS = { important: "Important" };
 const filter = { marks: new Set(), types: new Set(), authors: new Set() };
 const filtering = () => Object.values(filter).some((row) => row.size);
 function passes(c) {
@@ -1324,9 +1328,7 @@ $("filters").addEventListener("beforetoggle", (e) => {
 $("filter-none").onclick = $("filter-clear").onclick = clearFilter;
 function cardActions(ids) {
   const marked = ids.every((id) => cards.get(id).important);
-  const open = ids.every((id) => cards.get(id).question);
-  const actions = [[open ? "Mark answered" : "Mark as open question", () => change("card", ids, { question: !open })],
-    [marked ? "Not important" : "Mark as important", () => change("card", ids, { important: !marked })]];
+  const actions = [[marked ? "Not important" : "Mark as important", () => change("card", ids, { important: !marked })]];
   if (ids.length === 1) {
     actions.unshift(["Add a note", () => addNote(ids[0])], ["Open the pad", () => openPad(ids[0], padPage, true)]);
     const link = `${location.origin}${base}#card=${ids[0]}`;
@@ -1782,7 +1784,8 @@ function typeButtons(ids) {
 }
 function stampButtons(ids) {
   const now = same(ids.map((id) => cards.get(id).stamp || ""));
-  $("stamps").replaceChildren(...STAMPS.map((stamp) => {
+  const questions = ids.every((id) => cards.get(id).type === "question");
+  $("stamps").replaceChildren(...STAMPS.filter((stamp) => stamp !== ANSWER || questions).map((stamp) => {
     const b = make("button", "");
     b.textContent = stamp;
     b.setAttribute("aria-pressed", stamp === now);
@@ -1887,14 +1890,14 @@ function recap(was, at) {
     ["New cards", now.filter((c) => !then(c.id) && !slipOf(c.id)).map(about)],
     ["New notes", now.filter((c) => !then(c.id) && slipOf(c.id)).map((c) => `On ${nameOf(here(c.on))}, ${c.author}: ${nameOf(c)}`)],
     ["New string", ties.filter((s) => !old.strings[s.id]).map((s) => tie(s, here))],
-    ["Stamped", now.filter((c) => c.stamp && c.stamp !== then(c.id)?.stamp).map((c) => `${nameOf(c)}: ${c.stamp}`)],
+    ["Stamped", now.filter((c) => c.stamp && c.stamp !== then(c.id)?.stamp && !(c.stamp === ANSWER && then(c.id) && asking(then(c.id)))).map((c) => `${nameOf(c)}: ${c.stamp}`)],
     ["Marked important", now.filter((c) => c.important && !then(c.id)?.important).map(nameOf)],
-    ["Answered", both.filter((c) => then(c.id).question && !c.question).map(nameOf)],
+    ["Answered", both.filter((c) => asking(then(c.id)) && c.stamp === ANSWER).map(nameOf)],
     ["Rewritten", both.filter((c) => c.title !== then(c.id).title || c.text !== then(c.id).text).map(about)],
     ["Written on the pad", now.filter((c) => pads[c.id] && pads[c.id].text !== (was.pads?.[c.id]?.text || "")).map((c) => `${nameOf(c)}, last by ${pads[c.id].by}`)],
     ["Taken down", Object.values(old.cards).filter((c) => !cards.has(c.id)).map(line)],
     ["Cut string", Object.values(old.strings).filter((s) => !strings.has(s.id) && cards.has(s.from) && cards.has(s.to)).map((s) => tie(s, here))],
-    ["Open questions", now.filter((c) => c.question).map(nameOf)],
+    ["Open questions", now.filter(asking).map(nameOf)],
   ].filter(([title, list]) => list.length);
   const news = parts.some(([title]) => title !== "Open questions");
   return [`${$("name").textContent}: since ${when(at)}`, ...(news ? [] : ["Nothing has changed."]),

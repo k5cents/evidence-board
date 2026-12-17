@@ -10,7 +10,7 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 
 **Build the board**
 
-- **Cards** for notes, people, groups, places, clues and theories. Add one from the **+** button in the bottom-right corner, or right-click bare cork to pick the kind and put it right there. Double-click the cork for a quick note. Click a card's category, in its top corner, to change it.
+- **Cards** for notes, people, groups, places, clues, questions and theories. Add one from the **+** button in the bottom-right corner, or right-click bare cork to pick the kind and put it right there. Double-click the cork for a quick note. Click a card's category, in its top corner, to change it.
 - **Pads:** click a card's top-right corner, or press `P`, to open a legal pad beside it for what won't fit on the card. The **Party** page is shared, and everyone can write on it at once, with each player's cursor in their color and their words in their handwriting. The **Mine** page is for each player alone (and the DM, to read) and needs their [personal link](#personal-links). A card with words on its pad has a corner turned down.
 - **Notes:** tape a note under any card, yours or another player's, to add what you've learned since without rewriting it. Notes hang under the card in the writer's handwriting and move with it. Drag one away to make it a card of its own.
 - **String:** drag from one pin to another, then label it or mark it a hunch. Drag to empty cork for a new card that's already tied.
@@ -22,9 +22,9 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 **Work the case**
 
 - **Stamps:** confirmed, ruled out or dead. Right-click a card for these, its color and its category.
-- **Open questions:** mark cards you still need to answer, then find them with Filter > Open questions.
+- **Questions:** a card for what you still need to answer, marked with a blue question mark. Tie the clues that bear on it, then stamp it answered.
 - **Important cards:** circle the titles that matter, from the right-click menu.
-- **Filter** to important cards, open questions, a category or one player's cards. It only changes your own view.
+- **Filter** to important cards, a category or one player's cards. It only changes your own view.
 - **Search** with `/`, covering titles, text, names, stamps, string labels, areas and the party's pads.
 - **Follow** a card to dim everything it isn't tied to.
 - **How are they connected?** Select two cards to see the shortest string between them.
