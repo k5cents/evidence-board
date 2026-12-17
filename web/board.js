@@ -916,6 +916,7 @@ $("view").addEventListener("contextmenu", (e) => {
   if (area) showColors("area", area.dataset.id, e.clientX, e.clientY);
   else if (string) showColors("string", string.dataset.string, e.clientX, e.clientY);
   else if (card) showColors("card", card.dataset.id, e.clientX, e.clientY);
+  else if (!e.target.closest("button")) addHere(e.clientX, e.clientY);
 });
 $("view").addEventListener("dblclick", (e) => {
   if (past || e.altKey || e.target.closest(".card, .pin, .area, button, [data-string]")) return;
@@ -1611,10 +1612,23 @@ function addCard(type, x, y) {
   startEditing(els.get(id).title);
   return id;
 }
+/* Right-click on bare cork: the same menu, at the pointer, and the card goes there. */
+let addAt = null;
+function addHere(x, y) {
+  const box = $("add");
+  if (box.matches(":popover-open")) box.hidePopover();
+  addAt = toWorld(x, y);
+  box.classList.add("here");
+  box.showPopover();
+  box.style.left = `${Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, x))}px`;
+  box.style.top = `${Math.max(8, Math.min(innerHeight - box.offsetHeight - 8, y))}px`;
+}
 $("add").addEventListener("click", (e) => {
   const type = e.target.closest("[data-type]")?.dataset.type;
   if (!type) return;
+  const at = addAt;
   $("add").hidePopover();
+  if (at) return addCard(type, at.x - (type === "theory" ? 110 : 100), at.y - 20);
   const p = toWorld(innerWidth / 2, innerHeight / 2 - 60);
   while ([...cards.values()].some((c) => Math.abs(c.x - p.x + 100) < 20 && Math.abs(c.y - p.y) < 20)) {
     p.x += 30;
@@ -1625,7 +1639,12 @@ $("add").addEventListener("click", (e) => {
 
 $("add").addEventListener("toggle", (e) => {
   const open = e.newState === "open";
-  $("new").classList.toggle("open", open);
+  if (!open) {
+    addAt = null;
+    $("add").classList.remove("here");
+    $("add").style.left = $("add").style.top = "";
+  }
+  $("new").classList.toggle("open", open && !addAt);
   $("new").setAttribute("aria-expanded", open);
   if (open) {
     if (drawing) drawAreas(false); // the + also cancels a half-started area
