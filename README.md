@@ -10,19 +10,19 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 
 **Build the board**
 
-- **Cards** for notes, people, groups, places, clues and theories. Double-click the cork for a quick note. Click a card's category, in its top corner, to change it.
+- **Cards** for notes, people, groups, places, clues and theories. Add one from the **+** button in the bottom-right corner, or right-click bare cork to pick the kind and put it right there. Double-click the cork for a quick note. Click a card's category, in its top corner, to change it.
 - **Pads:** click a card's top-right corner, or press `P`, to open a legal pad beside it for what won't fit on the card. The **Party** page is shared, and everyone can write on it at once, with each player's cursor in their color and their words in their handwriting. The **Mine** page is for each player alone (and the DM, to read) and needs their [personal link](#personal-links). A card with words on its pad has a corner turned down.
 - **Notes:** tape a note under any card, yours or another player's, to add what you've learned since without rewriting it. Notes hang under the card in the writer's handwriting and move with it. Drag one away to make it a card of its own.
 - **String:** drag from one pin to another, then label it or mark it a hunch. Drag to empty cork for a new card that's already tied.
 - **Paste** text onto the cork to make one card, or a card per line.
-- **Areas:** labeled parts of the board that carry their cards when you drag the name.
+- **Areas:** labeled parts of the board that carry their cards when you drag the name. Pick Area from the + menu, then drag on the cork to draw one.
 - **Select several** with Shift-drag or Shift-click, to move, line up, spread out, stamp or remove together.
 - **Undo and redo** your own changes, without touching anyone else's.
 
 **Work the case**
 
 - **Stamps:** confirmed, ruled out or dead. Right-click a card for these, its color and its category.
-- **Open questions:** mark cards you still need to answer, and step through them from the corner.
+- **Open questions:** mark cards you still need to answer, then find them with Filter > Open questions.
 - **Important cards:** circle the titles that matter, from the right-click menu.
 - **Filter** to important cards, open questions, a category or one player's cards. It only changes your own view.
 - **Search** with `/`, covering titles, text, names, stamps, string labels, areas and the party's pads.
@@ -42,7 +42,7 @@ The server is one Python file using aiohttp, the page is plain JavaScript, and e
 - **Rewind:** look back through earlier days, read-only.
 - **Export** everything as JSON.
 
-The `?` button on the board lists the controls.
+The view tools (zoom, Show all, Search, Filter, Pads, More and Help) stack in the bottom-left corner. Help lists the controls.
 
 ![Two cards selected, with the string between them lit and everything else dimmed](docs/connected.jpg)
 
@@ -58,7 +58,7 @@ The last command prints the board's path, `/b/<key>`, and a personal link for ea
 
 ### Personal links
 
-Each player's own pages need a personal link, `/b/<key>/me/<token>`. Opening it once leaves a cookie in that browser, so send each player theirs privately and have them open it on every device they use. The link also settles who they are on the board: they can't pick a different name, and nobody else can open their pages by picking theirs. Anyone can still type a player's name in the name box, though, so cards can still be signed with someone else's name.
+Each player's own pages need a personal link, `/b/<key>/me/<token>`. Opening it once leaves a cookie in that browser, so send each player theirs privately and have them open it on every device they use. New links always end in a letter or digit, so chat apps don't clip them when they make them clickable. The link also settles who they are on the board: they can't pick a different name, and nobody else can open their pages by picking theirs. Anyone can still type a player's name in the name box, though, so cards can still be signed with someone else's name.
 
 A player's own pages are private from the other players, not from the DM or whoever runs the server, who can read the files. Tell your players that.
 
