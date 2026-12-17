@@ -471,7 +471,12 @@ class BoardTest(AioHTTPTestCase):
         live.save()
         self.assertNotIn("Ireena", (board.DATA / f"{key}.json").read_text())
         self.assertNotIn("Ireena", json.dumps(await self.export()))
+        await ann.send_json({"op": "pad-list"})
+        self.assertEqual((await self.until(ann, "pad-list"))["pages"], {A: "Ireena is the one."})
+        await guest.send_json({"op": "pad-list"})
+        self.assertIn("personal link", (await self.until(guest, "error"))["text"])
         again = board.Board(key)
+        self.assertEqual(again.own_pages("Bob"), {A: "Bob's own."})
         self.assertEqual(str(again.pad("Ann", A).get("pad", type=Text)), "Ireena is the one.")
         self.assertEqual(str(again.pad("Bob", A).get("pad", type=Text)), "Bob's own.")
 

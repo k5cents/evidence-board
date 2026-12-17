@@ -72,6 +72,7 @@
   <button type="button" id="fit">Show all</button>
   <button type="button" id="search" title="Search (/)">Search</button>
   <button type="button" id="filter" popovertarget="filters" aria-pressed="false" title="Show only some cards">Filter</button>
+  <button type="button" id="open-pads" aria-pressed="false" title="Read through the pads (P)">Pads</button>
   <button type="button" popovertarget="more">More</button>
   <button type="button" id="help" aria-label="How to use the board">?</button>
 </nav>
@@ -125,7 +126,13 @@
 
 <aside id="pad" aria-label="Pad" hidden>
   <header>
+    <button type="button" id="pad-index" aria-label="All the pads" title="All the pads">&#9776;</button>
     <button type="button" id="pad-card" title="Go to this card"></button>
+    <span id="pad-flips">
+      <button type="button" id="pad-prev" aria-label="Previous page" title="Previous page (Alt+&larr;)">&lsaquo;</button>
+      <span id="pad-count" role="status"></span>
+      <button type="button" id="pad-next" aria-label="Next page" title="Next page (Alt+&rarr;)">&rsaquo;</button>
+    </span>
     <button type="button" id="pad-close" aria-label="Close the pad" title="Close (Esc)">&times;</button>
   </header>
   <div id="pad-tabs" role="tablist" aria-label="Whose pad">
@@ -196,6 +203,7 @@
       <dt>Drag a pin to the cork</dt><dd>New card, already tied</dd>
       <dt>Right-click a card</dt><dd>Change its category, color it, stamp it, add a note, mark it important or an open question, or copy a link to it</dd>
       <dt>A card's top-right corner, or <kbd>P</kbd></dt><dd>Longer notes behind the card: a page the party writes together, and one only you can read</dd>
+      <dt>Pads, or <kbd>P</kbd> with no card picked</dt><dd>Every page with something on it, to read through one after another (<kbd>Alt</kbd>+<kbd>&larr;</kbd> <kbd>&rarr;</kbd>)</dd>
       <dt>+ Note, on a card</dt><dd>Tape a note under it, yours or anyone's, to add to it without rewriting it. Drag a note away to make it a card of its own, or onto another card to tape it there</dd>
       <dt>Click a card's category</dt><dd>Change it, say from Person to Group</dd>
       <dt>Shift-drag, or Shift-click</dt><dd>Select several cards, to move, tidy, stamp or remove together</dd>
