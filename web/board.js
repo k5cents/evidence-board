@@ -1582,6 +1582,7 @@ addEventListener("keydown", (e) => {
     if (e.key === "Escape") closePad();
     return;
   }
+  if (e.key === "Escape" && document.querySelector(":popover-open")) return; // the browser closes that, and only that
   if (past && e.key === "Escape" && $("finder").hidden) return leavePast();
   if (e.key === "Escape") {
     const busy = tying || drawing || document.querySelector(".editing, #knot:not([hidden]), #colors:not([hidden]), #maker:not([hidden])");
