@@ -1457,6 +1457,7 @@ function offerMentions(box) {
   markOffer(0);
   const spot = at.getRangeAt(0).getBoundingClientRect();
   $("mentions").hidden = false;
+  $("mentions").style.left = 0; // full width, to measure
   $("mentions").style.left = `${Math.max(8, Math.min(innerWidth - $("mentions").offsetWidth - 8, spot.left))}px`;
   $("mentions").style.top = `${Math.max(8, Math.min(innerHeight - $("mentions").offsetHeight - 8, spot.bottom + 6))}px`;
 }
