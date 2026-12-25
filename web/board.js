@@ -2288,6 +2288,7 @@ function setName(name) {
   localStorage.setItem(nameKey, me);
   $("me").textContent = `You're ${me}`;
   $("my-hand").hidden = false;
+  sheet?.rename(me, INKS[colorFor(me)]);
   offerHands();
   if (ws?.readyState === 1) ws.send(JSON.stringify({ op: "who", name: me }));
   if ($("who").open) $("who").close();

@@ -46,7 +46,8 @@ export function mount(parent, { name, color, hint = "", limit = 20000, send, han
     if (origin !== REMOTE) send("pad-aware", toBase64(encodeAwarenessUpdate(awareness, [...added, ...updated, ...removed])));
     else if (added.length && awareness.getLocalState()) send("pad-aware", mine()); // someone new: show them where you are
   });
-  awareness.setLocalStateField("user", { name, color, colorLight: `${color}33` });
+  const introduce = () => awareness.setLocalStateField("user", { name, color, colorLight: `${color}33` });
+  introduce();
   // Only your own typing, which yCollab adds here. By default it would also take in the tidying
   // Yjs does after others' edits, and an undo would be spent on that.
   const undo = new Y.UndoManager(ytext, { trackedOrigins: new Set() });
@@ -96,6 +97,11 @@ export function mount(parent, { name, color, hint = "", limit = 20000, send, han
   });
   return {
     redraw: signLater, // after someone changes their handwriting
+    rename(to, ink) { // what you type from here on is signed with the new name
+      name = to;
+      color = ink;
+      introduce();
+    },
     take: (data) => Y.applyUpdate(doc, fromBase64(data), REMOTE),
     seen: (data) => applyAwarenessUpdate(awareness, fromBase64(data), REMOTE),
     whole: () => toBase64(Y.encodeStateAsUpdate(doc)),
