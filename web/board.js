@@ -24,7 +24,7 @@ const ANSWER = "answered"; // only a question takes this stamp
 const asking = (c) => (c.type === "question" ? c.stamp !== ANSWER : Boolean(c.question));
 const HANDS = { "": "The usual", draft: "Block letters", quick: "Quick", pen: "Felt tip", script: "Script", slant: "Slanted", marker: "Marker", machine: "Machine", book: "Old book" };
 const nameKey = `board-name:${base}`;
-let playerColors = {}, playerHands = {};
+let playerColors = Object.create(null), playerHands = {};
 let me = localStorage.getItem(nameKey) || "";
 let past = null; // while rewinding: the live board, kept up to date out of sight
 let picked = null, group = new Set(), tying = null, openKnot = null, seen = false;
@@ -43,6 +43,8 @@ const rootOf = (id) => slipOf(id) || id;
 const tapedUnder = (id) => [...cards.values()].filter((c) => c.on === id)
   .sort((a, b) => (a.created || "~").localeCompare(b.created || "~") || a.id.localeCompare(b.id)); // yours, not yet saved, go last
 const nameOf = (c) => c.title || c.text?.split("\n")[0].slice(0, 60) || `Blank ${c.type}`;
+/* The Enter that picks a word in an input method isn't one for us. Safari says so only with the 229. */
+const composing = (e) => e.isComposing || e.keyCode === 229;
 const make = (tag, cls, parent) => {
   const e = document.createElement(tag);
   e.className = cls;
@@ -87,7 +89,7 @@ function receive(msg) {
     pads = msg.pads || {};
     waiting.forEach(applyLocal);
     $("name").textContent = document.title = msg.name;
-    playerColors = msg.colors || {};
+    playerColors = Object.assign(Object.create(null), msg.colors);
     you = msg.you || "";
     players = msg.players || null;
     lists = {};
@@ -237,8 +239,7 @@ function remember(step, run) {
 }
 function together(work) {
   const steps = (gathering = []);
-  work();
-  gathering = null;
+  try { work(); } finally { gathering = null; }
   if (steps.length) done.push(steps);
   if (done.length > 100) done.shift();
   undone = [];
@@ -591,6 +592,7 @@ function dropArea(id) {
   plots.delete(id);
   areas.delete(id);
   showEmpty();
+  relight();
 }
 const plotOf = ({ x, y, w, h }) => ({ l: x, t: y, r: x + w, b: y + h });
 const holds = (a, id) => {
@@ -694,7 +696,8 @@ $("view").addEventListener("wheel", (e) => {
   e.preventDefault();
   land();
   const unit = e.deltaMode === 1 ? 16 : 1;
-  if (e.ctrlKey || e.metaKey || (e.deltaX === 0 && Math.abs(e.deltaY) >= 100)) {
+  // A mouse wheel counts in lines in Firefox, and in big steps elsewhere. A trackpad does neither.
+  if (e.ctrlKey || e.metaKey || (e.deltaX === 0 && (e.deltaMode === 1 || Math.abs(e.deltaY) >= 100))) {
     zoom(cam.k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * unit)) * (e.ctrlKey ? 0.01 : 0.004)), e.clientX, e.clientY);
   } else {
     cam.x -= e.deltaX * unit;
@@ -735,6 +738,7 @@ $("view").addEventListener("pointerdown", (e) => {
     e.preventDefault();
     return ping(e.clientX, e.clientY);
   }
+  if (pinch && touches.size > 1) return; // a third finger
   touches.set(e.pointerId, e);
   if (touches.size === 2) {
     endDrag(null);
@@ -1202,7 +1206,7 @@ function closeFinder() {
 $("search").onclick = () => ($("finder").hidden ? openFinder() : closeFinder());
 $("find").oninput = () => { hit = -1; hits = []; countHits(); relight(); };
 $("find").onkeydown = (e) => {
-  if (e.key !== "Enter" || e.isComposing) return;
+  if (e.key !== "Enter" || composing(e)) return;
   e.preventDefault();
   const words = e.target.value.trim().toLowerCase();
   if (words) search(words);
@@ -1491,7 +1495,7 @@ $("mentions").addEventListener("click", (e) => {
 });
 /* Runs before the card's own keys, so Enter picks a title and Escape only closes the list. */
 $("cards").addEventListener("keydown", (e) => {
-  if (!offered || e.isComposing) return;
+  if (!offered || composing(e)) return;
   const key = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (key) markOffer(offered.at + key);
   else if (e.key === "Enter" || e.key === "Tab") takeMention($("mentions").children[offered.at].textContent);
@@ -1571,7 +1575,7 @@ $("world").addEventListener("focusout", (e) => {
   linkUp();
 });
 $("world").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.dataset.field === "title") {
+  if (e.key === "Enter" && !composing(e) && e.target.dataset.field === "title") {
     e.preventDefault();
     e.target.closest(".area") ? e.target.blur() : e.target.nextElementSibling.focus();
   }
@@ -1582,6 +1586,7 @@ addEventListener("keydown", (e) => {
     if (e.key === "Escape") closePad();
     return;
   }
+  if (e.key === "Escape" && document.querySelector(":popover-open")) return; // the browser closes that, and only that
   if (past && e.key === "Escape" && $("finder").hidden) return leavePast();
   if (e.key === "Escape") {
     const busy = tying || drawing || document.querySelector(".editing, #knot:not([hidden]), #colors:not([hidden]), #maker:not([hidden])");
@@ -1799,7 +1804,7 @@ function typeButtons(ids) {
 function stampButtons(ids) {
   const now = same(ids.map((id) => cards.get(id).stamp || ""));
   const questions = ids.every((id) => cards.get(id).type === "question");
-  $("stamps").replaceChildren(...STAMPS.filter((stamp) => stamp !== ANSWER || questions).map((stamp) => {
+  $("stamps").replaceChildren(...STAMPS.filter((stamp) => stamp !== ANSWER || questions || now === ANSWER).map((stamp) => {
     const b = make("button", "");
     b.textContent = stamp;
     b.setAttribute("aria-pressed", stamp === now);
@@ -1989,6 +1994,8 @@ async function rewind() {
   if (past) return;
   blurEditing();
   closeKnot(true);
+  closeColors();
+  closeMaker();
   closeFinder();
   follow(null);
   tie(null);
