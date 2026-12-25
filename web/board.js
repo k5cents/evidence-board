@@ -1799,7 +1799,7 @@ function typeButtons(ids) {
 function stampButtons(ids) {
   const now = same(ids.map((id) => cards.get(id).stamp || ""));
   const questions = ids.every((id) => cards.get(id).type === "question");
-  $("stamps").replaceChildren(...STAMPS.filter((stamp) => stamp !== ANSWER || questions).map((stamp) => {
+  $("stamps").replaceChildren(...STAMPS.filter((stamp) => stamp !== ANSWER || questions || now === ANSWER).map((stamp) => {
     const b = make("button", "");
     b.textContent = stamp;
     b.setAttribute("aria-pressed", stamp === now);
