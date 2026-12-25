@@ -1,6 +1,7 @@
 """Run with: .venv/bin/python -m unittest discover tests"""
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -179,6 +180,45 @@ class BoardTest(AioHTTPTestCase):
             bob = await self.client.ws_connect(self.url + "/live")
             await bob.receive()
         self.assertEqual(list(live.clients.values()), ["Ann"])
+
+    async def test_a_page_that_stalls_is_cut_off_and_holds_nobody_up(self):
+        key = self.url[3:]
+        link, dm_link = board.issue_link(key, "Bob"), board.issue_dm_link(key)
+        ann, _ = await self.join("Ann")
+        await ann.send_json(new(A))
+        await self.until(ann, "put")
+        send, stalled = web.WebSocketResponse.send_str, set()
+
+        async def stalls(ws, words, compress=None):
+            if (ws, json.loads(words)["ev"]) in stalled:
+                await asyncio.sleep(60)
+            await send(ws, words, compress)
+
+        rename = {"op": "put", "kind": "card", "id": A, "patch": {"title": "x"}}
+        write = {"op": "pad-edit", "update": typed("x")}
+        with mock.patch.object(web.WebSocketResponse, "send_str", stalls), mock.patch.object(board, "STALL", 1):
+            for ev, msg in (("put", rename), ("pad-edit", write), ("pad-peek", write)):
+                slow, _ = await self.join("Bob", *(("", dm_link) if ev == "pad-peek" else (link,)))
+                stalled.add((list(self.app[board.BOARDS][key].clients)[-1], ev))
+                bob, _ = await self.join("Bob", link)
+                if ev == "pad-peek":
+                    await slow.send_json({"op": "pad-peek", "player": "Bob", "id": A})
+                else:
+                    await slow.send_json({"op": "pad", "page": "mine", "id": A})
+                    await self.until(slow, "pad")
+                await bob.send_json({"op": "pad", "page": "mine", "id": A})
+                await self.until(bob, "pad")
+                start = time.monotonic()
+                await bob.send_json(msg)
+                if ev == "put":
+                    await bob.send_json(msg)
+                    for _ in range(2):
+                        await self.until(bob, "put")  # though it's behind the slow one
+                    self.assertLess(time.monotonic() - start, 0.5)
+                while not slow.closed:
+                    await slow.receive(timeout=3)
+                self.assertEqual(slow.close_code, 1006)  # so the page reconnects
+                await bob.close()
 
     async def test_a_card_can_change_category(self):
         live = board.Board(self.url[3:])

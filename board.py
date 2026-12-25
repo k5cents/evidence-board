@@ -44,12 +44,14 @@ LIMITS = {"card": 1000, "string": 3000, "area": 100}
 MAX_HANDS = 100  # names with a handwriting of their own
 MAX_MOVES = 500  # cards in one message
 KEEP_BACKUPS = 60
+STALL = 5  # seconds a page has to take in what it's sent
 PAD_LIMIT = 20000  # characters on one card's pad
 PARTY = ""  # whose pad: the party's, or a player's name
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "connect-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 )
+LINE = web.ResponseKey("line", asyncio.Transport)  # a websocket's connection, to cut it with
 
 
 def now():
@@ -160,6 +162,7 @@ class Board:
         self.writing = {}  # websocket -> id of the card being written on
         self.trash = {}    # id -> (kind, the card or string, strings cut with it, notes taped under it), for undo
         self.saver = None
+        self.sending = set()  # messages on their way out, kept here because asyncio wouldn't
         if self._ask():
             self.save()
 
@@ -378,13 +381,22 @@ class Board:
             self.saver = asyncio.create_task(later())
 
     async def send(self, event, skip=None):
-        for ws in list(self.clients):
-            if ws is skip:
-                continue
+        self._tell([ws for ws in self.clients if ws is not skip], event)
+
+    def _tell(self, sockets, event):
+        """Send to each on its own, so a slow page holds nobody up. One that can't keep up is cut off
+        rather than left out: it notices, comes back and gets the board afresh."""
+        words = json.dumps(event)  # now, before anything in it changes
+
+        async def tell(ws):
             try:
-                await asyncio.wait_for(ws.send_json(event), 5)
+                await asyncio.wait_for(ws.send_str(words), STALL)
             except (ConnectionError, RuntimeError, asyncio.TimeoutError):
-                self.clients.pop(ws, None)
+                ws[LINE].abort()
+        for ws in sockets:
+            task = asyncio.create_task(tell(ws))
+            self.sending.add(task)
+            task.add_done_callback(self.sending.discard)
 
     async def send_people(self):
         await self.send({"ev": "here", "names": sorted({n for n in self.clients.values() if n})})
@@ -544,20 +556,13 @@ class Board:
         if key[0] == PARTY:
             return
         words = str(self.pad(*key).get("pad", type=Text))
-        for dm in only or [w for w, k in list(self.peeking.items()) if k == key]:
-            try:
-                await asyncio.wait_for(dm.send_json({"ev": "pad-peek", "player": key[0], "id": key[1], "text": words}), 5)
-            except (ConnectionError, RuntimeError, asyncio.TimeoutError):
-                pass
+        self._tell(only or [w for w, k in self.peeking.items() if k == key],
+                   {"ev": "pad-peek", "player": key[0], "id": key[1], "text": words})
 
     async def _pass_on(self, ws, key, op, update):
         page = "party" if key[0] == PARTY else "mine"
-        for other, reading in list(self.reading.items()):
-            if other is not ws and reading == key:
-                try:
-                    await asyncio.wait_for(other.send_json({"ev": op, "page": page, "id": key[1], "update": update}), 5)
-                except (ConnectionError, RuntimeError, asyncio.TimeoutError):
-                    self.reading.pop(other, None)
+        self._tell([w for w, k in self.reading.items() if w is not ws and k == key],
+                   {"ev": op, "page": page, "id": key[1], "update": update})
 
     def export(self):
         """The board as a reader wants it: strings carry the titles they join."""
@@ -868,6 +873,7 @@ async def live(request):
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=256 * 1024)  # a whole pad, coming back online
     you = holder(board.key, request.cookies.get("me", ""))
     dm = is_dm(board.key, request.cookies.get("dm", ""))
+    ws[LINE] = request.transport
     await ws.prepare(request)
     # The DM is told whose own pads there are to read: everyone with a personal link but themselves.
     players = sorted((p for p in read_people(board.key) if p != you), key=str.casefold) if dm else None
