@@ -1598,7 +1598,7 @@ addEventListener("keydown", (e) => {
     e.shiftKey || e.key.toLowerCase() === "y" ? redo() : undo();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
     e.preventDefault();
-    choose([...cards.keys()].filter(shown));
+    choose([...cards.keys()].filter((id) => !slipOf(id) && shown(id)));
   } else if (e.key.toLowerCase() === "p" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     picked ? openPad(picked, padPage, true) : openPads();
