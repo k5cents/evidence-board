@@ -737,6 +737,7 @@ $("view").addEventListener("pointerdown", (e) => {
     e.preventDefault();
     return ping(e.clientX, e.clientY);
   }
+  if (pinch && touches.size > 1) return; // a third finger
   touches.set(e.pointerId, e);
   if (touches.size === 2) {
     endDrag(null);
