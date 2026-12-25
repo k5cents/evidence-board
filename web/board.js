@@ -147,7 +147,10 @@ function receive(msg) {
     sendUnsaved();
     if (sheet?.at.key === keyOf(padPage, padOn)) joinPad(sheet.at, sheet.whole()); // back online: what you wrote while away goes too
     else if (padOn) showPad();
-    else if (!$("pad").hidden) openPads();
+    else if (!$("pad").hidden) { // not openPads, which would take you out of a card you're in
+      askList(padPage);
+      showContents();
+    }
     if (you) signal({ op: "pad-list" });
   } else if (msg.ev === "put") {
     const store = storeOf(msg.kind);
