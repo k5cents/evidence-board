@@ -743,8 +743,9 @@ def ticket(lock):
 
 
 BOARDS = web.AppKey("boards", dict)
-MISSES = web.AppKey("misses", dict)  # address -> times of recent wrong passwords
+MISSES = web.AppKey("misses", dict)  # (address, board key) -> times of recent wrong passwords
 MAX_MISSES, MISS_WINDOW = 10, 600
+MAX_GUESSERS = 10_000  # addresses remembered at once, so the list can't grow without end
 
 
 def unlocked(request, key):
@@ -788,19 +789,25 @@ async def unlock(request):
     done = web.HTTPSeeOther(f"/b/{board.key}")
     if lock is None:
         raise done
-    # The reverse proxy must set this header itself (Caddy does); see the README.
-    who = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[-1].strip()
-    misses, cutoff = request.app[MISSES], time.monotonic() - MISS_WINDOW
-    for addr in [a for a, times in misses.items() if times[-1] < cutoff]:
-        del misses[addr]
-    recent = [t for t in misses.get(who, []) if t > cutoff]
-    if len(recent) >= MAX_MISSES:
-        return ask(board.key, 429, "Too many tries. Wait ten minutes, then try again.")
+    # All of the form is in before the count is read: a form can be slow to arrive.
     password = (await request.post()).get("password", "")
     if not isinstance(password, str):
         raise web.HTTPBadRequest()
+    # The reverse proxy must set this header itself (Caddy does); see the README.
+    # Some proxies add a line of their own, so it's the last address of the last line.
+    addr = (request.headers.getall("X-Forwarded-For", None) or [request.remote or ""])[-1].split(",")[-1].strip()
+    who = (addr, board.key)  # each board keeps its own count, so opening one doesn't clear another's
+    misses, cutoff = request.app[MISSES], time.monotonic() - MISS_WINDOW
+    for old in [w for w, times in misses.items() if times[-1] < cutoff]:
+        del misses[old]
+    recent = [t for t in misses.get(who, []) if t > cutoff]
+    if len(recent) >= MAX_MISSES:
+        return ask(board.key, 429, "Too many tries. Wait ten minutes, then try again.")
     # Counted before the slow hash, so parallel guesses can't slip past the limit.
+    misses.pop(who, None)  # so the oldest stay first
     misses[who] = recent + [time.monotonic()]
+    if len(misses) > MAX_GUESSERS:
+        del misses[next(iter(misses))]
     guess = await asyncio.to_thread(digest, password[:200], lock[0])
     if not hmac.compare_digest(guess, lock[1]):
         return ask(board.key, 401, "That's not it. Check with your DM.")

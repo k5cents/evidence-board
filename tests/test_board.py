@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import asyncio
@@ -532,6 +533,48 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(r.status, 429)
         r = await self.client.post(self.url + "/unlock", data=right, headers=other, allow_redirects=False)
         self.assertEqual(r.status, 303)
+
+    async def test_the_limit_goes_by_the_address_the_proxy_adds(self):
+        board.set_password(self.url[3:], "correct horse")
+        for sent in (("6.6.6.6, 1.1.1.1",), ("6.6.6.6", "1.1.1.1")):  # added to the visitor's line, or as another
+            await self.client.post(self.url + "/unlock", data={"password": "no"},
+                                   headers=[("X-Forwarded-For", v) for v in sent])
+            self.assertEqual([addr for addr, _ in self.app[board.MISSES]], ["1.1.1.1"])
+        self.assertEqual(len(self.app[board.MISSES]["1.1.1.1", self.url[3:]]), 2)
+
+    async def test_each_board_counts_its_own_wrong_tries(self):
+        other = "/b/" + board.create("Other", [])
+        board.set_password(self.url[3:], "correct horse")
+        board.set_password(other[3:], "other horse")
+        for _ in range(board.MAX_MISSES - 1):
+            await self.client.post(self.url + "/unlock", data={"password": "no"})
+        r = await self.client.post(other + "/unlock", data={"password": "other horse"}, allow_redirects=False)
+        self.assertEqual(r.status, 303)
+        got = [(await self.client.post(self.url + "/unlock", data={"password": "no"})).status for _ in range(2)]
+        self.assertEqual(got, [401, 429])
+
+    async def test_only_so_many_guessers_are_remembered(self):
+        board.set_password(self.url[3:], "correct horse")
+        with mock.patch.object(board, "MAX_GUESSERS", 3):
+            for i in (1, 2, 3, 1, 4, 5):  # 1 tried again, so 2 and 3 are the oldest
+                await self.client.post(self.url + "/unlock", data={"password": "no"}, headers={"X-Forwarded-For": f"1.1.1.{i}"})
+        self.assertEqual([addr for addr, _ in self.app[board.MISSES]], ["1.1.1.1", "1.1.1.4", "1.1.1.5"])
+
+    async def test_slow_forms_count_toward_the_limit(self):
+        board.set_password(self.url[3:], "correct horse")
+        sent = asyncio.Event()
+
+        async def form():
+            yield b"password="
+            await sent.wait()
+            yield b"no"
+
+        tries = [asyncio.create_task(self.client.post(self.url + "/unlock", data=form(), headers={
+            "Content-Type": "application/x-www-form-urlencoded"})) for _ in range(board.MAX_MISSES + 5)]
+        await asyncio.sleep(0.3)  # all of them are waiting on their forms
+        sent.set()
+        got = sorted(r.status for r in await asyncio.gather(*tries))
+        self.assertEqual(got, [401] * board.MAX_MISSES + [429] * 5)
 
     async def test_colors_follow_the_author_until_changed(self):
         live = board.Board(self.url[3:])

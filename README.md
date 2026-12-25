@@ -94,7 +94,7 @@ sudo systemctl enable --now evidence-board-firewall
 
 Run these with `docker compose exec evidence-board` in front. With more than one board, add its key at the end.
 
-- **`python board.py password`** sets, changes or (if left empty) removes the password. It applies at once. Devices are remembered for 180 days, and changing the password signs them out on their next page load. Restart the container to cut off pages already open. Ten wrong tries from one address means a ten-minute wait.
+- **`python board.py password`** sets, changes or (if left empty) removes the password. It applies at once. Devices are remembered for 180 days, and changing the password signs them out on their next page load. Restart the container to cut off pages already open. Ten wrong tries on a board from one address means a ten-minute wait.
 - **`python board.py export`** prints the same JSON as More > Export, without needing the password.
 - **`python board.py link Name`** makes a new personal link for that player (with more than one board, `link Name <key>`). Their old one stops working, and so do the cookies it left once those pages reload. Their pages stay as they were.
 - **`python board.py link --dm`** makes a new link for the DM, and the old one stops working the same way.
