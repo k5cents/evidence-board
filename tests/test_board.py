@@ -533,6 +533,22 @@ class BoardTest(AioHTTPTestCase):
         r = await self.client.post(self.url + "/unlock", data=right, headers=other, allow_redirects=False)
         self.assertEqual(r.status, 303)
 
+    async def test_slow_forms_count_toward_the_limit(self):
+        board.set_password(self.url[3:], "correct horse")
+        sent = asyncio.Event()
+
+        async def form():
+            yield b"password="
+            await sent.wait()
+            yield b"no"
+
+        tries = [asyncio.create_task(self.client.post(self.url + "/unlock", data=form(), headers={
+            "Content-Type": "application/x-www-form-urlencoded"})) for _ in range(board.MAX_MISSES + 5)]
+        await asyncio.sleep(0.3)  # all of them are waiting on their forms
+        sent.set()
+        got = sorted(r.status for r in await asyncio.gather(*tries))
+        self.assertEqual(got, [401] * board.MAX_MISSES + [429] * 5)
+
     async def test_colors_follow_the_author_until_changed(self):
         live = board.Board(self.url[3:])
         live.state["colors"] = {"Ann": "green"}

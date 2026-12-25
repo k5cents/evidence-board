@@ -788,6 +788,10 @@ async def unlock(request):
     done = web.HTTPSeeOther(f"/b/{board.key}")
     if lock is None:
         raise done
+    # All of the form is in before the count is read: a form can be slow to arrive.
+    password = (await request.post()).get("password", "")
+    if not isinstance(password, str):
+        raise web.HTTPBadRequest()
     # The reverse proxy must set this header itself (Caddy does); see the README.
     who = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[-1].strip()
     misses, cutoff = request.app[MISSES], time.monotonic() - MISS_WINDOW
@@ -796,9 +800,6 @@ async def unlock(request):
     recent = [t for t in misses.get(who, []) if t > cutoff]
     if len(recent) >= MAX_MISSES:
         return ask(board.key, 429, "Too many tries. Wait ten minutes, then try again.")
-    password = (await request.post()).get("password", "")
-    if not isinstance(password, str):
-        raise web.HTTPBadRequest()
     # Counted before the slow hash, so parallel guesses can't slip past the limit.
     misses[who] = recent + [time.monotonic()]
     guess = await asyncio.to_thread(digest, password[:200], lock[0])
