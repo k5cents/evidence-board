@@ -616,8 +616,9 @@ def read_people(key):
 
 def link_token(nbytes):
     """A random token for a link. It never ends in - or _, which chat apps and
-    terminals tend to leave off when they turn a link into something to click."""
-    while not (token := secrets.token_urlsafe(nbytes))[-1].isalnum():
+    terminals tend to leave off when they turn a link into something to click,
+    nor starts with one, so a key typed on the command line can't pass for an option."""
+    while not ((token := secrets.token_urlsafe(nbytes))[0].isalnum() and token[-1].isalnum()):
         pass
     return token
 
@@ -973,7 +974,9 @@ if __name__ == "__main__":
     link.add_argument("name", nargs="?", help="whose link; leave out with --dm")
     link.add_argument("key", nargs="?", help="which board, if there is more than one")
     link.add_argument("--dm", action="store_true", help="instead, a new link for the DM, who can read every player's pad")
-    args = cli.parse_args()
+    # Some older keys start with -, and would be taken for options.
+    keys = board_keys()
+    args = cli.parse_args(["/b/" + a if a[:1] == "-" and a in keys else a for a in sys.argv[1:]])
     if args.cmd == "new":
         pairs = [[x.strip() for x in p.partition(":")[::2]] for p in args.people.split(",") if p.strip()]
         if bad := [c for _, c in pairs if c and c not in COLORS]:

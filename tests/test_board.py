@@ -79,6 +79,17 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual(self.link(key, "--dm"), (key, "the DM"))
         self.assertEqual(set(board.read_people(self.key)), {"Ann"})
 
+    def test_an_old_key_that_starts_with_a_dash(self):
+        key = "-" + self.key[1:]
+        (board.DATA / f"{self.key}.json").rename(board.DATA / f"{key}.json")
+        board.create("Another", [])
+        r = self.run_cli("export", key)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["board"], "Case")
+        for words in (["Ann", key], [key, "Ann"]):
+            self.assertEqual(self.link(*words), (key, "Ann"))
+        self.assertEqual(self.link("--dm", key), (key, "the DM"))
+
 
 class BoardTest(AioHTTPTestCase):
     async def get_application(self):
@@ -438,12 +449,13 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(board.holder(key, first.rsplit("/", 1)[-1]), "")
         self.assertNotIn("Ann", (await self.client.get(self.url + "/export.json")).headers.get("Set-Cookie", ""))
 
-    def test_links_end_in_a_letter_or_digit(self):
+    def test_links_end_and_keys_start_with_a_letter_or_digit(self):
         # About 1 in 32 random tokens would end in - or _, and lose it when made clickable.
         key = self.url[3:]
         for _ in range(200):
             for link in (board.issue_link(key, "Ann"), board.issue_dm_link(key), board.link_token(16)):
                 self.assertTrue(link[-1].isalnum(), link)
+            self.assertTrue(link[0].isalnum(), link)  # a key starting with - looks like an option
 
     async def test_a_personal_link_settles_your_name(self):
         link = board.issue_link(self.url[3:], "Ann")
