@@ -645,6 +645,7 @@ function boxOf(id) {
 }
 const around = (boxes) => boxes.reduce((a, b) => (
   { l: Math.min(a.l, b.l), t: Math.min(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) }));
+const stackOf = (id) => around([boxOf(id), ...tapedUnder(id).map((n) => boxOf(n.id))]); // a card with the notes under it
 const touching = (a, b, gap = 0) => a.l < b.r + gap && b.l < a.r + gap && a.t < b.b + gap && b.t < a.b + gap;
 const everything = () => [...[...cards.keys()].filter(shown).map(boxOf), ...[...areas.values()].map((a) => ({ ...plotOf(a), t: a.y - 40 }))]; // with their names
 function fit(boxes = everything()) {
@@ -1000,10 +1001,11 @@ function choose(ids) {
 $("group").onclick = ({ target }) => {
   const ids = [...group].filter((id) => cards.has(id));
   const act = target.dataset.act, at = target.getBoundingClientRect();
-  if (act === "tidy") shift(inRows(ids));
-  if (act === "spread") spread(ids);
+  const loose = ids.filter((id) => !slipOf(id)); // a taped note goes where its card does
+  if (act === "tidy" && loose.length) shift(inRows(loose));
+  if (act === "spread") spread(loose);
   if (act === "area") {
-    const b = around(ids.map(boxOf));
+    const b = around(ids.map(stackOf));
     addArea({ l: b.l - 40, t: b.t - 30, r: b.r + 40, b: b.b + 40 });
   }
   if (act === "connect") showLink(...ids);
@@ -1020,17 +1022,17 @@ function inRows(ids, corner = around(ids.map(boxOf))) {
   while (order.length) {
     const row = order.splice(0, across).sort((a, b) => a.x - b.x);
     row.forEach((c, i) => items.push(["card", c.id, Math.round(corner.l) + i * 250, y]));
-    y += Math.max(...row.map((c) => els.get(c.id).card.offsetHeight)) + 40;
+    y += Math.max(...row.map((c) => stackOf(c.id)).map((b) => b.b - b.t)) + 40;
   }
   return items;
 }
 /* Move each overlapping card to the nearest free spot. The ones that fit stay put. */
 function spread(ids) {
   const going = new Set(ids), items = [];
-  const taken = [...cards.keys()].filter((id) => !going.has(id)).map(boxOf);
+  const taken = [...cards.keys()].filter((id) => !going.has(id) && !slipOf(id)).map(stackOf);
   const order = ids.map((id) => cards.get(id)).sort((a, b) => a.y - b.y || a.x - b.x);
   for (const c of order) {
-    const b = boxOf(c.id);
+    const b = stackOf(c.id);
     const free = (dx, dy) => {
       const at = { l: b.l + dx, t: b.t + dy, r: b.r + dx, b: b.b + dy };
       return !taken.some((t) => touching(at, t, 16)) && at;
@@ -1596,7 +1598,7 @@ addEventListener("keydown", (e) => {
     e.shiftKey || e.key.toLowerCase() === "y" ? redo() : undo();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
     e.preventDefault();
-    choose([...cards.keys()].filter(shown));
+    choose([...cards.keys()].filter((id) => !slipOf(id) && shown(id)));
   } else if (e.key.toLowerCase() === "p" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     picked ? openPad(picked, padPage, true) : openPads();
