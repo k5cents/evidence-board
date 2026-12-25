@@ -847,6 +847,26 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(words((await self.until(ann, "pad"))["update"]), "Written away.")
         self.assertEqual(words((await self.until(bob, "pad-edit"))["update"]), "Written away.")
 
+    async def test_words_that_no_longer_fit_when_you_come_back(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        await ann.send_json(new(A))
+        await self.until(bob, "put")
+        await bob.send_json({"op": "pad", "page": "party", "id": A, "update": typed("b" * (board.PAD_LIMIT - 5))})
+        await self.until(bob, "pad")
+        await ann.send_json({"op": "pad", "page": "party", "id": A, "update": typed("Written away.")})
+        # Told so, and shown what's there, to make room.
+        got = await self.until(ann, "pad")
+        self.assertTrue(got["refused"])
+        self.assertEqual(words(got["update"]), "b" * (board.PAD_LIMIT - 5))
+        error = await self.until(ann, "error")
+        self.assertEqual((error["text"], error["page"], error["id"]), ("that pad is full", "party", A))
+        await bob.send_json({"op": "pad-edit", "update": typed("!")})
+        self.assertEqual(words((await self.until(ann, "pad-edit"))["update"]), "!")
+        await ann.send_json({"op": "pad-edit", "update": typed("Written away.")})
+        error = await self.until(ann, "error")
+        self.assertEqual((error["page"], error["id"]), ("party", A))
+
     async def test_your_own_pad_needs_your_link_and_reaches_only_you(self):
         key = self.url[3:]
         ann_link, bob_link = board.issue_link(key, "Ann"), board.issue_link(key, "Bob")
