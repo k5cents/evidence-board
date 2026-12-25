@@ -411,12 +411,12 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 #pad-sheet .cm-placeholder { color: #1d2a4a80; }
 #pad-sheet .cm-ySelectionInfo { font: 700 11px/1.2 system-ui, sans-serif; padding: 1px 4px; }
 #pad-sheet .then { height: 100%; overflow-y: auto; padding: calc(var(--rule) + var(--sit)) 14px calc(var(--rule) - var(--sit)) 58px; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* the pad's contents: one line for each page with something on it */
+/* the pad's contents: one line for each page with something on it, and a rule under each */
 #pad-sheet .index { height: 100%; overflow-y: auto; margin: 0; padding: var(--rule) 14px var(--rule) 58px; list-style: none;
-  background: repeating-linear-gradient(to bottom, transparent 0 calc(var(--rule) * 2 - 1px), #8fb6dc 0 calc(var(--rule) * 2)) local; }
+  background: repeating-linear-gradient(to bottom, transparent 0 calc(var(--rule) - 1px), #8fb6dc 0 var(--rule), transparent 0 calc(var(--rule) * 2)) local; }
 #pad-sheet .index button { display: grid; width: 100%; height: calc(var(--rule) * 2); padding: 0 4px; border: 0; background: none; color: inherit; text-align: left;
   line-height: var(--rule); border-left: 5px solid var(--c, transparent); padding-left: 8px; }
 #pad-sheet .index button:hover, #pad-sheet .index button:focus-visible { background: #f2d24b55; outline: none; }
 #pad-sheet .index b, #pad-sheet .index span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pad-sheet .index b { font: 700 15px/var(--rule) system-ui, sans-serif; }
-#pad-sheet .index span { font-size: 17px; line-height: calc(var(--rule) - 4px); }
+#pad-sheet .index span { position: relative; top: 3px; font-size: 17px; line-height: calc(var(--rule) - 4px); }
