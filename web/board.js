@@ -1938,7 +1938,7 @@ $("copy-recap").onclick = () => {
 };
 
 /* ---- rewind: look at the board as it was. Nothing can be edited there ---- */
-let reel = [], playing = 0, turning = 0;
+let reel = [], playing = 0, turning = 0, plays = 0;
 const swapIn = (board) => {
   for (const [store, items] of [[cards, board.cards], [strings, board.strings], [areas, board.areas]]) {
     store.clear();
@@ -2012,16 +2012,18 @@ function leavePast() {
 function stopPlaying() {
   clearTimeout(playing);
   playing = 0;
+  plays++; // a day still loading won't carry this run on
   $("play").textContent = "Play";
 }
 $("play").onclick = () => {
   if (playing) return stopPlaying();
   $("play").textContent = "Pause";
   let i = Number($("when").value) === reel.length ? -1 : Number($("when").value);
+  const run = plays;
   const next = async () => {
     $("when").value = ++i;
     await turnTo(i);
-    if (!playing) return;
+    if (run !== plays) return;
     i < reel.length ? (playing = setTimeout(next, 900)) : stopPlaying();
   };
   playing = setTimeout(next);
