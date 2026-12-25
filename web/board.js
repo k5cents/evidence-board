@@ -54,11 +54,12 @@ const make = (tag, cls, parent) => {
 };
 
 /* ---- connection: edits apply here at once, and queue while offline ---- */
-let ws, queue = [], retry = 500;
+let ws, live = false, queue = [], retry = 500; // live: this connection has sent the board, and so who you are
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/live`);
   ws.onmessage = (m) => receive(JSON.parse(m.data));
   ws.onclose = () => {
+    live = false;
     $("offline").hidden = !seen;
     // A password was set or changed while this page was open.
     fetch(location.href).then((r) => r.status === 401 && location.reload()).catch(() => {});
@@ -66,7 +67,7 @@ function connect() {
     retry = Math.min(retry * 2, 10000);
   };
 }
-const online = () => ws?.readyState === 1 && seen;
+const online = () => ws?.readyState === 1 && live;
 function send(msg) {
   if (online() && !queue.length) ws.send(JSON.stringify(msg));
   else queue.push(msg);
@@ -109,7 +110,7 @@ function receive(msg) {
     writers = {};
     redrawAll();
     if (!seen) fit();
-    seen = true;
+    seen = live = true;
     retry = 500;
     $("offline").hidden = true;
     if (me) ws.send(JSON.stringify({ op: "who", name: me }));
@@ -122,6 +123,7 @@ function receive(msg) {
     reportWriting();
     goToLink();
     if (padOn && !cards.has(padOn)) closePad();
+    if (sheet && sheet.at.key !== keyOf(padPage, padOn)) putAway(); // your own page, but another player's link was opened since
     sendUnsaved();
     if (sheet?.at.key === keyOf(padPage, padOn)) joinPad(sheet.at, sheet.whole()); // back online: what you wrote while away goes too
     else if (padOn) showPad();
