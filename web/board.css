@@ -386,15 +386,18 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 #pad-tabs [aria-selected=true] { background: #f2d24b; color: var(--ink); font-weight: 700; }
 #pad-said { margin: -10px 10px 10px; padding: 8px 12px 8px 58px; background: #fdf7c3; color: #1d2a4a; font-size: 13px; border-top: 2px solid #8fb6dc; }
 #pad-sheet {
-  --rule: 28px; flex: 1; min-height: 0; margin: 0 10px 10px; overflow: hidden; border-top: 8px solid #f2d24b; color: #1d2a4a;
+  --rule: 28px; --sit: 5px; flex: 1; min-height: 0; margin: 0 10px 10px; overflow: hidden; border-top: 8px solid #f2d24b; color: #1d2a4a;
   background-color: #fdf7c3;
   font: 19px/var(--rule) var(--hand);
 }
 #pad-sheet:focus-within { box-shadow: 0 0 0 3px #fff; }
 .plain #pad-sheet { font: 15px/var(--rule) system-ui, sans-serif; }
-#pad-sheet .cm-content [data-hand] { font-family: var(--hand); } /* each writer's words, in their hand */
+/* each writer's words, in their hand. Fonts center differently in a line, so only the page's own font sets the line's height:
+   otherwise mixed hands stretch it, and the words drift off the rules */
+#pad-sheet .cm-content [data-hand] { font-family: var(--hand); line-height: 0; }
+#pad-sheet .cm-widgetBuffer { height: .8em; } /* sits beside a cursor or the hint; at its own 1em it can stretch the line too */
 .plain #pad-sheet .cm-content [data-hand] { font-family: inherit; }
-/* blue rules that scroll with the words, and the red double line down the margin */
+/* blue rules that scroll with the words, and the red double line down the margin. --sit lowers the words to just above the rules */
 #pad-sheet .cm-scroller, #pad-sheet .then {
   background:
     linear-gradient(to right, transparent 46px, #e3878780 46px 47px, transparent 47px 50px, #e3878780 50px 51px, transparent 51px) local,
@@ -403,11 +406,11 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 }
 #pad-sheet .cm-editor { height: 100%; }
 #pad-sheet .cm-editor.cm-focused { outline: none; }
-#pad-sheet .cm-content { padding: var(--rule) 14px var(--rule) 58px; caret-color: #1d2a4a; }
+#pad-sheet .cm-content { padding: calc(var(--rule) + var(--sit)) 14px calc(var(--rule) - var(--sit)) 58px; caret-color: #1d2a4a; }
 #pad-sheet .cm-line { padding: 0; }
 #pad-sheet .cm-placeholder { color: #1d2a4a80; }
 #pad-sheet .cm-ySelectionInfo { font: 700 11px/1.2 system-ui, sans-serif; padding: 1px 4px; }
-#pad-sheet .then { height: 100%; overflow-y: auto; padding: var(--rule) 14px var(--rule) 58px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#pad-sheet .then { height: 100%; overflow-y: auto; padding: calc(var(--rule) + var(--sit)) 14px calc(var(--rule) - var(--sit)) 58px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* the pad's contents: one line for each page with something on it */
 #pad-sheet .index { height: 100%; overflow-y: auto; margin: 0; padding: var(--rule) 14px var(--rule) 58px; list-style: none;
   background: repeating-linear-gradient(to bottom, transparent 0 calc(var(--rule) * 2 - 1px), #8fb6dc 0 calc(var(--rule) * 2)) local; }
