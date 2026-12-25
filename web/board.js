@@ -2004,6 +2004,7 @@ function leavePast() {
   past = null;
   document.body.classList.remove("past");
   $("rewind").hidden = true;
+  if (padOn && !board.cards.has(padOn)) closePad(); // its card has since been taken down
   swapIn(board);
 }
 function stopPlaying() {
@@ -2087,7 +2088,7 @@ function openPad(id, page = padPage, focus = false) {
 function padPages(page = padPage) {
   const begun = page === "party" ? Object.keys(pads).filter((id) => pads[id]?.text.trim()) : Object.keys(lists[page] || {});
   const ids = new Set(begun.filter((id) => cards.has(id) && !slipOf(id)));
-  if (padOn && page === padPage) ids.add(padOn);
+  if (padOn && page === padPage && cards.has(padOn)) ids.add(padOn); // while rewinding, its card may not be up yet
   return [...ids].sort((a, b) => nameOf(cards.get(a)).localeCompare(nameOf(cards.get(b)), undefined, { sensitivity: "base" }) || a.localeCompare(b));
 }
 /* The pad on its own, open at its contents: every card with something written behind it. */
