@@ -1805,6 +1805,8 @@ function closeColors() {
 }
 
 /* ---- string editor ---- */
+const knotSays = () => ({ label: $("why").value.trim(), hunch: $("hunch").checked });
+let knotSaid = null; // what the editor said when it opened
 function showKnot(id, e) {
   closeKnot(true);
   closeColors();
@@ -1813,6 +1815,7 @@ function showKnot(id, e) {
   openKnot = id;
   $("why").value = s.label;
   $("hunch").checked = s.hunch;
+  knotSaid = knotSays();
   swatches($("knot-colors"), "string", [id]);
   const c = curve(pinOf(s.from), pinOf(s.to));
   const x = e?.detail ? e.clientX : c.x * cam.k + cam.x, y = e?.detail ? e.clientY : c.y * cam.k + cam.y;
@@ -1828,8 +1831,9 @@ function closeKnot(save) {
   $("knot").hidden = true;
   const s = strings.get(id);
   if (!save || !s) return;
-  const patch = { label: $("why").value.trim(), hunch: $("hunch").checked };
-  if (patch.label !== s.label || patch.hunch !== s.hunch) edit("put", "string", id, patch);
+  // Only what was changed here: sending the rest would undo someone else's change.
+  const patch = Object.fromEntries(Object.entries(knotSays()).filter(([k, v]) => v !== knotSaid[k] && v !== s[k]));
+  if (Object.keys(patch).length) edit("put", "string", id, patch);
 }
 $("knot").onsubmit = (e) => { e.preventDefault(); closeKnot(true); };
 $("cut").onclick = () => {
