@@ -43,6 +43,7 @@ NO_COLOR = "yellow"  # for names the board has no color for
 LIMITS = {"card": 1000, "string": 3000, "area": 100}
 MAX_HANDS = 100  # names with a handwriting of their own
 MAX_MOVES = 500  # cards in one message
+MAX_PAGES = 1000  # open pages whose last edit is remembered
 KEEP_BACKUPS = 60
 STALL = 60  # seconds a page has to take in what it's sent: enough to load a big board on a poor connection
 PAD_LIMIT = 20000  # characters on one card's pad
@@ -167,6 +168,7 @@ class Board:
         self.pad_dirty = set()  # (whose, card id) not saved yet
         self.pad_news = set()   # card ids whose party pad changed since everyone was told
         self.writing = {}  # websocket -> id of the card being written on
+        self.heard = {}    # an open page's own id -> the number of the last edit taken from it
         self.trash = {}    # id -> (kind, the card or string, strings cut with it, notes taped under it), for undo
         self.saver = None
         self.sending = set()  # messages on their way out, kept here because asyncio wouldn't
@@ -184,6 +186,26 @@ class Board:
 
     def items(self, kind):
         return self.state[kind + "s"]
+
+    def repeat(self, page, n):
+        """Whether this page's edit was taken in already, over a connection that died before saying so.
+        If not it counts as taken from here on. Pages from before edits had numbers send none."""
+        if n is None:
+            return False
+        if type(n) is not int or not 0 < n < 2 ** 53 or not ID.fullmatch(page):
+            raise ValueError("bad message")
+        last = self.heard.pop(page, 0)
+        self.heard[page] = max(n, last)
+        while len(self.heard) > MAX_PAGES:
+            del self.heard[next(iter(self.heard))]
+        return n <= last
+
+    async def ack(self, ws, n):
+        if n is not None:
+            try:
+                await ws.send_json({"ev": "ack", "n": n})
+            except (ConnectionError, RuntimeError):
+                pass  # gone, but there may be more from it to read
 
     def apply(self, msg, who):
         """Apply one edit and return the events to broadcast."""
@@ -542,8 +564,7 @@ class Board:
                     await self._show_peekers(key)
             self.reading[ws] = key
             await ws.send_json({"ev": "pad", "page": "party" if whose == PARTY else "mine", "id": id_,
-                                "update": base64.b64encode(self.pad(*key).get_update()).decode(),
-                                **({"refused": True} if full else {})})
+                                "update": base64.b64encode(self.pad(*key).get_update()).decode()})
             if full:
                 raise full
             return True
@@ -886,6 +907,7 @@ async def live(request):
     if len(board.clients) >= 40:
         raise web.HTTPServiceUnavailable(text="Too many people on this board.")
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=256 * 1024)  # a whole pad, coming back online
+    page_id = request.query.get("page", "")
     you = holder(board.key, request.cookies.get("me", ""))
     dm = is_dm(board.key, request.cookies.get("dm", ""))
     ws[LINE] = request.transport
@@ -899,21 +921,25 @@ async def live(request):
     if dm:
         board.dms.add(ws)
     try:
-        await ws.send_json({"ev": "state", **board.state, "you": you, **({"players": players} if dm else {})})
+        await ws.send_json({"ev": "state", **board.state, "you": you, "heard": board.heard.get(page_id, 0), **({"players": players} if dm else {})})
         async for raw in ws:
             if raw.type != WSMsgType.TEXT:
                 continue
+            n = None
             try:
                 msg = json.loads(raw.data)
                 if not isinstance(msg, dict):
                     raise ValueError("bad message")
-                if await board.signal(ws, msg) or await board.handle_pad(ws, msg):
+                n = msg.get("n")
+                if board.repeat(page_id, n) or await board.signal(ws, msg) or await board.handle_pad(ws, msg):
+                    await board.ack(ws, n)
                     continue
                 events = board.apply(msg, board.clients.get(ws) or "Someone")
             except (ValueError, TypeError) as err:
                 if isinstance(err, Untied):
                     await ws.send_json({"ev": "del", "kind": "string", "id": msg["id"]})
-                await ws.send_json({"ev": "error", "text": str(err), **getattr(err, "pad", {})})
+                await ws.send_json({"ev": "error", "text": str(err), "n": n, **getattr(err, "pad", {})})
+                await board.ack(ws, n)
                 continue
             if events:
                 board.save_soon()
@@ -922,6 +948,7 @@ async def live(request):
             mine = msg.get("op") in ("move", "hand") or (msg.get("op") == "put" and set(msg["patch"]) <= {"x", "y"})
             for event in events:
                 await board.send(event, skip=ws if mine else None)
+            await board.ack(ws, n)
     finally:
         board.clients.pop(ws, None)
         board.verified.pop(ws, None)
