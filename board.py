@@ -507,7 +507,9 @@ class Board:
         if len(words) > PAD_LIMIT:
             raise Full(*key)
         before = str(doc.get("pad", type=Text))
-        doc.apply_update(update)
+        # Keep the copy that was measured. An edit that builds on words that were refused has
+        # nothing to join on to, and the next copy leaves it behind.
+        self.docs[key] = probe
         self.pad_dirty.add(key)
         whose, id_ = key
         if whose == PARTY and words != before:
