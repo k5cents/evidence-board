@@ -5,7 +5,8 @@ A board is one JSON file named after its secret key. Anyone with the link
 but each player can have a personal link to the pages only they can read.
 
     python board.py new "Case name" --people Ann:red,Bob:blue
-    python board.py link [key] Name
+    python board.py link Name [key]
+    python board.py link --dm [key]
     python board.py password [key]
     python board.py export [key]
     python board.py serve
@@ -615,8 +616,9 @@ def read_people(key):
 
 def link_token(nbytes):
     """A random token for a link. It never ends in - or _, which chat apps and
-    terminals tend to leave off when they turn a link into something to click."""
-    while not (token := secrets.token_urlsafe(nbytes))[-1].isalnum():
+    terminals tend to leave off when they turn a link into something to click,
+    nor starts with one, so a key typed on the command line can't pass for an option."""
+    while not ((token := secrets.token_urlsafe(nbytes))[0].isalnum() and token[-1].isalnum()):
         pass
     return token
 
@@ -930,9 +932,13 @@ def create(name, people, colors=None):
     return key
 
 
+def board_keys():
+    return [p.stem for p in DATA.glob("*.json")]
+
+
 def pick(key):
     """The named board, or the only one there is."""
-    keys = [p.stem for p in DATA.glob("*.json")]
+    keys = board_keys()
     if key:
         key = key.rsplit("/", 1)[-1]
         if key in keys:
@@ -965,29 +971,43 @@ if __name__ == "__main__":
     for name in ("password", "export"):
         sub.add_parser(name).add_argument("key", nargs="?")
     link = sub.add_parser("link", help="give a player a new personal link, for the pad only they (and the DM) can read")
-    link.add_argument("key", nargs="?")
-    link.add_argument("name", nargs="?")
+    link.add_argument("name", nargs="?", help="whose link; leave out with --dm")
+    link.add_argument("key", nargs="?", help="which board, if there is more than one")
     link.add_argument("--dm", action="store_true", help="instead, a new link for the DM, who can read every player's pad")
-    args = cli.parse_args()
+    # Some older keys start with -, and would be taken for options.
+    keys = board_keys()
+    args = cli.parse_args(["/b/" + a if a[:1] == "-" and a in keys else a for a in sys.argv[1:]])
     if args.cmd == "new":
         pairs = [[x.strip() for x in p.partition(":")[::2]] for p in args.people.split(",") if p.strip()]
         if bad := [c for _, c in pairs if c and c not in COLORS]:
             sys.exit(f"Unknown color {bad[0]}. Use one of: {', '.join(COLORS)}.")
-        key = create(args.name, [n for n, _ in pairs], {n: c for n, c in pairs if c})
+        names = [n for n, _ in pairs]
+        if not all(names):
+            sys.exit("Someone in --people has no name. Write them as Ann:red,Bob:blue.")
+        if long := [n for n in names if len(n) > 30]:
+            sys.exit(f"{long[0]} is too long. Names can have up to 30 characters.")
+        if twice := [n for n in names if names.count(n) > 1]:
+            sys.exit(f"{twice[0]} is in --people twice.")
+        key = create(args.name, names, {n: c for n, c in pairs if c})
         print("/b/" + key)
         for n, _ in pairs:
             print(f"  {n}: {issue_link(key, n)}")
     elif args.cmd == "password":
         ask_password(pick(args.key))
     elif args.cmd == "link" and args.dm:
-        if args.name:
-            sys.exit("The DM's link has no name: board.py link [key] --dm")
-        print(issue_dm_link(pick(args.key)))
+        if args.key:
+            sys.exit("The DM's link has no name: board.py link --dm [key]")
+        print(issue_dm_link(pick(args.name)))  # with no name, the only word is the key
         print("This one reads every player's own pad. Any earlier DM link stops working.")
     elif args.cmd == "link":
-        if not args.name:
-            sys.exit("Say whose link: board.py link Name, or board.py link --dm for the DM's.")
-        print(issue_link(pick(args.key), args.name))
+        name, key = args.name or "", args.key
+        if name.rsplit("/", 1)[-1] in board_keys():
+            name, key = key or "", name  # the key may also come first
+        if not name.strip():
+            sys.exit("Say whose link: board.py link Name [key], or board.py link --dm [key] for the DM's.")
+        if not key and KEY.fullmatch(name.rsplit("/", 1)[-1]):
+            sys.exit("No such board. For a player really called that, add the board's key.")
+        print(issue_link(pick(key), name))
         print("Any earlier link for that name stops working.")
     elif args.cmd == "export":
         print(json.dumps(Board(pick(args.key)).export(), indent=2, ensure_ascii=False))

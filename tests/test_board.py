@@ -7,6 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import base64
 import json
+import os
+import subprocess
 
 import board
 from aiohttp.test_utils import AioHTTPTestCase
@@ -34,6 +36,69 @@ def words(update):
     doc = Doc()
     doc.apply_update(base64.b64decode(update))
     return str(doc.get("pad", type=Text))
+
+
+class CommandLineTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        board.DATA = Path(tmp.name)
+        self.key = board.create("Case", ["Ann"])
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, board.__file__, *args], capture_output=True, text=True,
+                              env={**os.environ, "BOARD_DATA": str(board.DATA)})
+
+    def link(self, *args):
+        """Whose link it made, on which board."""
+        r = self.run_cli("link", *args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        _, _, key, _, token = r.stdout.split("\n")[0].split("/")
+        return key, "the DM" if board.is_dm(key, token) else board.holder(key, token)
+
+    def refused(self, *args):
+        r = self.run_cli(*args)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        return r.stderr
+
+    def test_link_needs_a_key_only_with_several_boards(self):
+        self.assertEqual(self.link("Ann"), (self.key, "Ann"))
+        self.assertEqual(self.link("--dm"), (self.key, "the DM"))
+        self.assertIn("No such board", self.refused("link", self.key[:-1]))  # a mistyped key
+        for words in ([], [self.key], [" "]):
+            self.assertIn("Say whose link", self.refused("link", *words))
+        other = board.create("Another", [])
+        self.assertIn("Say which key", self.refused("link", "Ann"))
+        self.assertIn("Say which key", self.refused("link", "--dm"))
+        self.assertIn("No such board", self.refused("link", "Ann", "Bob"))
+        self.assertIn("has no name", self.refused("link", "--dm", "Ann", other))
+        for key in (self.key, other):
+            for words in (["Ann", key], [key, "Ann"], ["Ann", "/b/" + key]):
+                self.assertEqual(self.link(*words), (key, "Ann"))
+            self.assertEqual(self.link("--dm", key), (key, "the DM"))
+            self.assertEqual(self.link(key, "--dm"), (key, "the DM"))
+        self.assertEqual(set(board.read_people(self.key)), {"Ann"})
+
+    def test_an_old_key_that_starts_with_a_dash(self):
+        key = "-" + self.key[1:]
+        (board.DATA / f"{self.key}.json").rename(board.DATA / f"{key}.json")
+        board.create("Another", [])
+        r = self.run_cli("export", key)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["board"], "Case")
+        for words in (["Ann", key], [key, "Ann"]):
+            self.assertEqual(self.link(*words), (key, "Ann"))
+        self.assertEqual(self.link("--dm", key), (key, "the DM"))
+
+    def test_new_checks_the_people_before_making_a_board(self):
+        for people, why in (("Ann:red,:blue", "no name"), (" :red", "no name"), ("Ann:pink", "Unknown color"),
+                            ("Ann:red,Ann", "twice"), ("x" * 31, "too long")):
+            self.assertIn(why, self.refused("new", "Another", "--people", people))
+        self.assertEqual(board.board_keys(), [self.key])
+        r = self.run_cli("new", "Another", "--people", "Ann:red, Bob,")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(set(board.read_people(r.stdout.split("\n")[0][3:])), {"Ann", "Bob"})
 
 
 class BoardTest(AioHTTPTestCase):
@@ -394,12 +459,13 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(board.holder(key, first.rsplit("/", 1)[-1]), "")
         self.assertNotIn("Ann", (await self.client.get(self.url + "/export.json")).headers.get("Set-Cookie", ""))
 
-    def test_links_end_in_a_letter_or_digit(self):
+    def test_links_end_and_keys_start_with_a_letter_or_digit(self):
         # About 1 in 32 random tokens would end in - or _, and lose it when made clickable.
         key = self.url[3:]
         for _ in range(200):
             for link in (board.issue_link(key, "Ann"), board.issue_dm_link(key), board.link_token(16)):
                 self.assertTrue(link[-1].isalnum(), link)
+            self.assertTrue(link[0].isalnum(), link)  # a key starting with - looks like an option
 
     async def test_a_personal_link_settles_your_name(self):
         link = board.issue_link(self.url[3:], "Ann")
