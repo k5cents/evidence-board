@@ -328,7 +328,8 @@ class Board:
         today = DATA / "backups" / f"{self.key}-{now()[:10]}.json"
         if not today.exists():
             today.parent.mkdir(exist_ok=True)
-            shutil.copy2(self.path, today)
+            shutil.copy2(self.path, part := today.with_suffix(".tmp"))
+            part.replace(today)  # whole or not at all: a day's copy is only made once
             for old in sorted(today.parent.glob(f"{self.key}-*.json"))[:-KEEP_BACKUPS]:
                 old.unlink()
         write(self.path, self.state)

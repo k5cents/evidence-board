@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import asyncio
 import base64
 import io
 import json
@@ -428,7 +429,7 @@ class BoardTest(AioHTTPTestCase):
         await ann.send_json({"op": "hand", "hand": "pen"})
         for _ in range(4):
             await self.until(ann, "put")
-        await self.app[board.BOARDS][self.url[3:]].saver
+        await asyncio.wait_for(self.app[board.BOARDS][self.url[3:]].saver, 5)
         kept = board.Board(self.url[3:]).state
         self.assertEqual((kept["cards"][A]["title"], kept["cards"][A]["text"]), (title, "words"))
         self.assertEqual(kept["cards"][B]["title"], title + "\U0001f600")  # a whole one stays
@@ -456,6 +457,35 @@ class BoardTest(AioHTTPTestCase):
         again = board.Board(self.url[3:])
         self.assertEqual(again.state["cards"][A]["title"], "kept")
         self.assertEqual(str(again.pad(board.PARTY, A).get("pad", type=Text)), "Kept too.")
+
+    async def test_a_daily_copy_is_whole_or_not_there(self):
+        live = board.Board(self.url[3:])
+
+        def cut_short(src, dst):
+            Path(dst).write_text("{")
+            raise OSError(28, "No space left on device")
+        with mock.patch.object(board.shutil, "copy2", cut_short), mock.patch("sys.stderr", io.StringIO()):
+            self.assertFalse(live.try_save())
+        self.assertEqual(live.days(), [])
+        self.assertTrue(live.try_save())
+        [copy] = (board.DATA / "backups").glob("*")
+        self.assertEqual(json.loads(copy.read_text())["name"], "Case")
+
+    async def test_a_board_that_cant_be_saved_doesnt_stop_the_next_at_shutdown(self):
+        keys = [self.url[3:], board.create("Another", [])]
+        for key in keys:
+            live = self.app[board.BOARDS][key] = board.Board(key)
+            live.apply(new(A, title="kept"), "Ann")
+            live.save_soon()
+        written = board.write
+
+        def full(path, state):
+            if path.stem == keys[0]:
+                raise OSError(28, "No space left on device")
+            written(path, state)
+        with mock.patch.object(board, "write", full), mock.patch("sys.stderr", io.StringIO()):
+            await board.shutdown(self.app)
+        self.assertEqual(board.Board(keys[1]).state["cards"][A]["title"], "kept")
 
     async def test_password_guards_every_route(self):
         key = self.url[3:]
