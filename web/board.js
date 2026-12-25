@@ -1872,7 +1872,8 @@ async function boardOn(day) {
   }
   return copies.get(day);
 }
-const noDays = () => toast("Couldn't fetch the earlier days. Check your connection.");
+const NO_DAYS = "Couldn't fetch the earlier days. Check your connection.";
+const noDays = () => toast(NO_DAYS);
 
 /* ---- recap: what changed since one of those days, as text to paste elsewhere ---- */
 function recap(was, at) {
@@ -1912,13 +1913,24 @@ $("open-recap").onclick = async () => {
   $("since").replaceChildren(...days.reverse().map(({ day, at }) => Object.assign(document.createElement("option"), { value: day, textContent: when(at) })));
   const write = async () => {
     const { day, at } = days[$("since").selectedIndex];
-    try { $("recap-text").value = recap(await boardOn(day), at); } catch { return noDays(); }
+    $("recap-text").value = "";
+    $("recap-size").textContent = "Fetching that day…";
+    $("copy-recap").disabled = true;
+    const was = await boardOn(day).catch(() => null);
+    if ($("since").value !== day) return false; // another was picked while it loaded
+    if (!was) {
+      $("recap-size").textContent = NO_DAYS;
+      return false;
+    }
+    $("recap-text").value = recap(was, at);
     const n = $("recap-text").value.length;
     $("recap-size").textContent = `${n.toLocaleString()} characters.${n > 2000 ? " Discord takes 2,000 in one message." : ""}`;
+    $("copy-recap").disabled = false;
+    return true;
   };
   $("since").onchange = write;
-  await write();
-  $("recap").showModal();
+  if (await write()) $("recap").showModal();
+  else noDays();
 };
 $("copy-recap").onclick = () => {
   copyText($("recap-text").value, "Recap copied.");
@@ -1926,7 +1938,7 @@ $("copy-recap").onclick = () => {
 };
 
 /* ---- rewind: look at the board as it was. Nothing can be edited there ---- */
-let reel = [], playing = 0, turning = 0;
+let reel = [], playing = 0, turning = 0, plays = 0;
 const swapIn = (board) => {
   for (const [store, items] of [[cards, board.cards], [strings, board.strings], [areas, board.areas]]) {
     store.clear();
@@ -1943,8 +1955,10 @@ function keepUp(msg) {
       const item = past[`${kind}s`].get(id);
       if (item) past[`${kind}s`].set(id, { ...item, x, y });
     }
-  } else if (msg.ev === "del") past[`${msg.kind}s`].delete(msg.id);
-  else {
+  } else if (msg.ev === "del") {
+    past[`${msg.kind}s`].delete(msg.id);
+    if (fresh.delete(msg.id)) showFresh();
+  } else {
     if (msg.kind === "card") noteChange(msg.item, past.cards.get(msg.item.id));
     past[`${msg.kind}s`].set(msg.item.id, msg.item);
   }
@@ -1992,21 +2006,24 @@ function leavePast() {
   past = null;
   document.body.classList.remove("past");
   $("rewind").hidden = true;
+  if (padOn && !board.cards.has(padOn)) closePad(); // its card has since been taken down
   swapIn(board);
 }
 function stopPlaying() {
   clearTimeout(playing);
   playing = 0;
+  plays++; // a day still loading won't carry this run on
   $("play").textContent = "Play";
 }
 $("play").onclick = () => {
   if (playing) return stopPlaying();
   $("play").textContent = "Pause";
   let i = Number($("when").value) === reel.length ? -1 : Number($("when").value);
+  const run = plays;
   const next = async () => {
     $("when").value = ++i;
     await turnTo(i);
-    if (!playing) return;
+    if (run !== plays) return;
     i < reel.length ? (playing = setTimeout(next, 900)) : stopPlaying();
   };
   playing = setTimeout(next);
@@ -2075,7 +2092,7 @@ function openPad(id, page = padPage, focus = false) {
 function padPages(page = padPage) {
   const begun = page === "party" ? Object.keys(pads).filter((id) => pads[id]?.text.trim()) : Object.keys(lists[page] || {});
   const ids = new Set(begun.filter((id) => cards.has(id) && !slipOf(id)));
-  if (padOn && page === padPage) ids.add(padOn);
+  if (padOn && page === padPage && cards.has(padOn)) ids.add(padOn); // while rewinding, its card may not be up yet
   return [...ids].sort((a, b) => nameOf(cards.get(a)).localeCompare(nameOf(cards.get(b)), undefined, { sensitivity: "base" }) || a.localeCompare(b));
 }
 /* The pad on its own, open at its contents: every card with something written behind it. */
