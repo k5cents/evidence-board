@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import asyncio
@@ -532,6 +533,24 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(r.status, 429)
         r = await self.client.post(self.url + "/unlock", data=right, headers=other, allow_redirects=False)
         self.assertEqual(r.status, 303)
+
+    async def test_each_board_counts_its_own_wrong_tries(self):
+        other = "/b/" + board.create("Other", [])
+        board.set_password(self.url[3:], "correct horse")
+        board.set_password(other[3:], "other horse")
+        for _ in range(board.MAX_MISSES - 1):
+            await self.client.post(self.url + "/unlock", data={"password": "no"})
+        r = await self.client.post(other + "/unlock", data={"password": "other horse"}, allow_redirects=False)
+        self.assertEqual(r.status, 303)
+        got = [(await self.client.post(self.url + "/unlock", data={"password": "no"})).status for _ in range(2)]
+        self.assertEqual(got, [401, 429])
+
+    async def test_only_so_many_guessers_are_remembered(self):
+        board.set_password(self.url[3:], "correct horse")
+        with mock.patch.object(board, "MAX_GUESSERS", 3):
+            for i in (1, 2, 3, 1, 4, 5):  # 1 tried again, so 2 and 3 are the oldest
+                await self.client.post(self.url + "/unlock", data={"password": "no"}, headers={"X-Forwarded-For": f"1.1.1.{i}"})
+        self.assertEqual([addr for addr, _ in self.app[board.MISSES]], ["1.1.1.1", "1.1.1.4", "1.1.1.5"])
 
     async def test_slow_forms_count_toward_the_limit(self):
         board.set_password(self.url[3:], "correct horse")
