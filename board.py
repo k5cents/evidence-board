@@ -186,9 +186,9 @@ class Board:
         if op == "new":
             return self._new(items, kind, id_, msg, who)
         if op == "put":
+            patch = self._clean(kind, msg)
             if id_ not in items:
                 return []  # somebody else removed it first
-            patch = self._clean(kind, msg)
             if kind == "string":
                 patch.pop("from", None)
                 patch.pop("to", None)

@@ -398,7 +398,8 @@ class BoardTest(AioHTTPTestCase):
     async def test_bad_edits_are_refused(self):
         ann, _ = await self.join("Ann")
         for m in (new("../x"), new(A, type="bomb"), new(A, x="1"), new(A, x=float("nan")),
-                  {"op": "new", "kind": "card", "id": A}, [], "x"):
+                  {"op": "new", "kind": "card", "id": A}, {"op": "put", "kind": "card", "id": A},
+                  {"op": "put", "kind": "card", "id": A, "patch": 7}, [], "x"):
             await ann.send_json(m)
             await self.until(ann, "error")
         self.assertEqual((await self.export())["cards"], [])
