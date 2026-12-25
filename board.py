@@ -60,7 +60,8 @@ def text(limit):
     def check(v):
         if not isinstance(v, str):
             raise ValueError("expected text")
-        return v[:limit]
+        # A page can cut an emoji in two at its limit, and half of one can't be saved.
+        return v[:limit].encode("utf-8", "ignore").decode()
     return check
 
 

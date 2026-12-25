@@ -1501,7 +1501,8 @@ function reportWriting() {
     signal({ op: "writing", id });
   });
 }
-const read = (box) => box.innerText.replace(/\n$/, "").slice(0, box.dataset.field === "title" ? 120 : 4000);
+const cut = (words, limit) => words.slice(0, limit).replace(/[\ud800-\udbff]$/, ""); // never half an emoji
+const read = (box) => cut(box.innerText.replace(/\n$/, ""), box.dataset.field === "title" ? 120 : 4000);
 /* Someone else changed the box you are in. Show it unless you have typed. */
 function takeIn(box, value) {
   if (value === box.saved || read(box) !== box.saved || Date.now() - (box.savedAt || 0) < 2000) return;
@@ -1693,7 +1694,7 @@ function pasteCards(type, list) {
   together(() => {
     ids = list.map(({ title, text }) => {
       const id = newId();
-      edit("new", "card", id, { type, title, text: text.slice(0, 4000), x, y });
+      edit("new", "card", id, { type, title, text: cut(text, 4000), x, y });
       return id;
     });
   });

@@ -416,6 +416,24 @@ class BoardTest(AioHTTPTestCase):
         await live.saver
         self.assertEqual(board.Board(self.url[3:]).state["cards"][A]["title"], "kept")
 
+    async def test_half_an_emoji_is_dropped_and_the_board_still_saves(self):
+        ann, _ = await self.join("Zoe\ud83d")
+        half, title = "\ud83d", "x" * 119
+        await ann.send_json(new(A, title=title + half, text=half + "words"))  # as a page cutting at its limit sends it
+        await ann.send_json(new(B, title=title + "\U0001f600"))
+        await ann.send_json(new(S, "string", **{"from": A, "to": B, "label": "why" + half}))
+        await ann.send_json(new("rrrrrrrr", "area", title=half))
+        await ann.send_json({"op": "hand", "hand": "pen"})
+        for _ in range(4):
+            await self.until(ann, "put")
+        await self.app[board.BOARDS][self.url[3:]].saver
+        kept = board.Board(self.url[3:]).state
+        self.assertEqual((kept["cards"][A]["title"], kept["cards"][A]["text"]), (title, "words"))
+        self.assertEqual(kept["cards"][B]["title"], title + "\U0001f600")  # a whole one stays
+        self.assertEqual((kept["cards"][A]["author"], kept["strings"][S]["label"]), ("Zoe", "why"))
+        self.assertEqual((kept["areas"]["rrrrrrrr"]["title"], kept["hands"]), ("", {"Zoe": "pen"}))
+        self.assertEqual(len((await self.export())["cards"]), 2)
+
     async def test_password_guards_every_route(self):
         key = self.url[3:]
         self.assertEqual((await self.client.get(self.url)).status, 200)
