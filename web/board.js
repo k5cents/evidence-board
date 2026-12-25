@@ -695,7 +695,8 @@ $("view").addEventListener("wheel", (e) => {
   e.preventDefault();
   land();
   const unit = e.deltaMode === 1 ? 16 : 1;
-  if (e.ctrlKey || e.metaKey || (e.deltaX === 0 && Math.abs(e.deltaY) >= 100)) {
+  // A mouse wheel counts in lines in Firefox, and in big steps elsewhere. A trackpad does neither.
+  if (e.ctrlKey || e.metaKey || (e.deltaX === 0 && (e.deltaMode === 1 || Math.abs(e.deltaY) >= 100))) {
     zoom(cam.k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * unit)) * (e.ctrlKey ? 0.01 : 0.004)), e.clientX, e.clientY);
   } else {
     cam.x -= e.deltaX * unit;
