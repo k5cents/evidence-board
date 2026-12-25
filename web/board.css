@@ -286,6 +286,8 @@ body:not(.past) :is(.card:hover, .card.picked, .card:focus-within) .by { display
 .past #view { filter: sepia(.45); }
 .past .card, .past .title, .past .text, .past .pin, .past .area-title, .past .label { cursor: grab; }
 
+/* the menus go over the pad, which is at 6 */
+#knot, #colors, #maker, #mentions { z-index: 7; }
 #knot { position: fixed; width: 250px; padding: 12px; background: var(--paper); box-shadow: 0 6px 24px #000a; display: grid; gap: 8px; }
 #knot > label { font-size: 13px; }
 .check { display: flex; gap: 8px; align-items: center; }
