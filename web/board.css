@@ -324,7 +324,7 @@ input:not([type=checkbox], [type=range]) { width: 100%; font-size: 16px; padding
 #how dd { margin: 0; }
 kbd { font: inherit; font-weight: 700; padding: 1px 6px; border: 1px solid #0006; background: #fff; white-space: nowrap; }
 #people button::before { content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 10px; border-radius: 50%; background: var(--c); vertical-align: -1px; }
-#toast { position: fixed; bottom: max(24px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); background: var(--iron); color: var(--paper); padding: 8px 14px; white-space: nowrap; }
+#toast { position: fixed; z-index: 7; bottom: max(24px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); background: var(--iron); color: var(--paper); padding: 8px 14px; white-space: nowrap; }
 #toast button { border: 0; background: none; color: var(--brass); text-decoration: underline; margin-left: 10px; }
 dialog { border: 1px solid var(--brass); background: var(--paper); color: var(--ink); padding: 22px; width: min(380px, 92vw); }
 dialog::backdrop { background: #140c07b0; }
@@ -362,6 +362,10 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 }
 @media (max-width: 600px) { #pad { bottom: max(12px, env(safe-area-inset-bottom)); } } /* a full sheet on a phone */
 .padding #corner { right: calc(min(420px, 100vw - 24px) + 24px); max-width: calc(100vw - min(420px, 100vw - 24px) - 48px); }
+@media (max-width: 600px) { /* and the pad moves down to make room for the message that stays */
+  .padding #offline { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; }
+  .padding:has(#offline:not([hidden])) #pad { top: calc(max(12px, env(safe-area-inset-top)) + 64px); }
+}
 #pad header { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 14px; }
 #pad-card { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 0; text-align: left; color: var(--brass); font-weight: 700; font-size: 16px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
