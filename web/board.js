@@ -1437,7 +1437,7 @@ function renameMentions(id, old, title, run) {
 let offered = null;
 function offerMentions(box) {
   const at = getSelection(), node = at.anchorNode;
-  const typed = node?.nodeType === 3 && box.contains(node) && node.data.slice(0, at.anchorOffset).match(/\[\[([^[\]\n]*)$/);
+  const typed = at.isCollapsed && node?.nodeType === 3 && box.contains(node) && node.data.slice(0, at.anchorOffset).match(/\[\[([^[\]\n]*)$/);
   if (!typed) return closeMentions();
   const words = plain(typed[1]), own = ownerOf(box);
   const titles = [...new Set([...cards.values()].filter((c) => c.id !== own && !/[[\]\n]/.test(c.title)).map((c) => c.title.trim()))]
@@ -1445,24 +1445,33 @@ function offerMentions(box) {
     .sort((a, b) => plain(b).startsWith(words) - plain(a).startsWith(words) || a.localeCompare(b)).slice(0, 6);
   if (!titles.length) return closeMentions();
   offered = { box, at: 0 };
-  $("mentions").replaceChildren(...titles.map((t) => {
+  $("mentions").replaceChildren(...titles.map((t, i) => {
     const b = make("button", "");
+    b.id = `mention-${i}`;
+    b.setAttribute("role", "option");
     b.textContent = t;
     b.tabIndex = -1;
     return b;
   }));
+  box.setAttribute("aria-controls", "mentions");
   markOffer(0);
   const spot = at.getRangeAt(0).getBoundingClientRect();
   $("mentions").hidden = false;
+  $("mentions").style.left = 0; // full width, to measure
   $("mentions").style.left = `${Math.max(8, Math.min(innerWidth - $("mentions").offsetWidth - 8, spot.left))}px`;
   $("mentions").style.top = `${Math.max(8, Math.min(innerHeight - $("mentions").offsetHeight - 8, spot.bottom + 6))}px`;
 }
 function markOffer(i) {
   const all = [...$("mentions").children];
   offered.at = (i + all.length) % all.length;
-  all.forEach((b, n) => b.classList.toggle("on", n === offered.at));
+  all.forEach((b, n) => {
+    b.classList.toggle("on", n === offered.at);
+    b.setAttribute("aria-selected", n === offered.at);
+  });
+  offered.box.setAttribute("aria-activedescendant", all[offered.at].id); // the focus stays in the card
 }
 function closeMentions() {
+  for (const a of ["aria-controls", "aria-activedescendant"]) offered?.box.removeAttribute(a);
   offered = null;
   $("mentions").hidden = true;
 }
@@ -1473,11 +1482,13 @@ function takeMention(title) {
   at.setBaseAndExtent(node, start, node, here + (node.data.startsWith("]]", here) ? 2 : 0));
   document.execCommand("insertText", false, `${title}]]`); // keeps the browser's own undo
 }
-$("mentions").addEventListener("pointerdown", (e) => {
-  e.preventDefault(); // stay in the card
+// The list goes when the caret leaves the "[[", or Enter would write over whatever it moved to.
+document.addEventListener("selectionchange", () => offered && offerMentions(offered.box));
+$("mentions").addEventListener("mousedown", (e) => e.preventDefault()); // stay in the card
+// Not before the click: with the list gone, a tap would go on to press what was under it.
+$("mentions").addEventListener("click", (e) => {
   if (offered && e.target.closest("button")) takeMention(e.target.textContent);
 });
-$("mentions").addEventListener("mousedown", (e) => e.preventDefault());
 /* Runs before the card's own keys, so Enter picks a title and Escape only closes the list. */
 $("cards").addEventListener("keydown", (e) => {
   if (!offered || e.isComposing) return;
