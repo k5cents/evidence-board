@@ -199,6 +199,8 @@ class Board:
             return self._delete(items, kind, id_)
         if op == "restore" and self.trash.get(id_, ("",))[0] == kind:
             return self._restore(id_)
+        if op == "restore" and not self._around(id_):
+            raise ValueError("the board no longer has that to bring back")  # it restarted since, most likely
         return []
 
     def _hand(self, style, who):
@@ -266,6 +268,11 @@ class Board:
             return False
         return a in cards and b in cards and not any(
             {s["from"], s["to"]} == {a, b} for s in self.state["strings"].values())
+
+    def _around(self, id_):
+        """Whether something is on the board, or removed but still there to bring back, by itself or with its card."""
+        return id_ in self.trash or any(id_ in self.items(kind) for kind in FIELDS) or any(
+            id_ == x["id"] for _, _, strings, notes in self.trash.values() for x in strings + notes)
 
     def _restore(self, id_):
         kind, item, strings, notes = self.trash.pop(id_)

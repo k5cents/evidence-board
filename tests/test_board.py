@@ -168,6 +168,20 @@ class BoardTest(AioHTTPTestCase):
         await self.until(ann, "put")
         self.assertEqual(len((await self.export())["strings"]), 1)
 
+    async def test_undoing_a_removal_from_before_a_restart_says_it_failed(self):
+        live = board.Board(self.url[3:])
+        back = {"op": "restore", "kind": "card"}
+        for m in (new(A), new(B, on=A), {"op": "del", "kind": "card", "id": A}):
+            live.apply(m, "Ann")
+        self.assertEqual(live.apply({**back, "id": B}, "Ann"), [])  # it comes back with its card
+        self.assertEqual(len(live.apply({**back, "id": A}, "Ann")), 2)
+        self.assertEqual(live.apply({**back, "id": A}, "Bob"), [])  # it's back already
+        live.apply({"op": "del", "kind": "card", "id": A}, "Ann")
+        live.save()
+        live = board.Board(self.url[3:])
+        with self.assertRaisesRegex(ValueError, "no longer has that"):
+            live.apply({**back, "id": A}, "Ann")
+
     async def test_cut_string_comes_back_as_it_was(self):
         live = board.Board(self.url[3:])
         tie = new(S, "string", **{"from": A, "to": B, "label": "owes money"})
