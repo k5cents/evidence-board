@@ -145,6 +145,8 @@ class Board:
         self.state.setdefault("areas", {})  # boards from before areas
         self.state.setdefault("hands", {})  # name -> handwriting, for those who chose one
         self.state.setdefault("pads", {})  # card id -> the party pad's words, for search, recap and export
+        # What was removed before now can't be undone any more. The pads' own files still have the words.
+        self.state["pads"] = {i: p for i, p in self.state["pads"].items() if i in self.state["cards"]}
         self.clients = {}  # websocket -> display name
         self.verified = {}  # websocket -> the name its personal link proves
         self.reading = {}  # websocket -> (whose, card id) of the pad it has open

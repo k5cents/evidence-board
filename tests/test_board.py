@@ -561,6 +561,24 @@ class BoardTest(AioHTTPTestCase):
         again = board.Board(self.url[3:])
         self.assertEqual(str(again.pad(board.PARTY, A).get("pad", type=Text)), "Signed by Kolyan.")
 
+    async def test_a_removed_cards_pad_goes_once_it_cannot_come_back(self):
+        key = self.url[3:]
+        live = board.Board(key)
+        live.save_soon = lambda: None
+        for id_, on in ((A, ""), (B, A), ("cccccccc", "")):
+            live.apply(new(id_, on=on), "Ann")
+            live._merge((board.PARTY, id_), base64.b64decode(typed(f"On {id_}.")), "Ann")
+        gone = {"op": "del", "kind": "card", "id": A}
+        live.apply(gone, "Ann")
+        live.save()
+        live.apply({**gone, "op": "restore"}, "Ann")  # undone while the server still can: nothing lost
+        self.assertEqual({c["id"]: c["pad"] for c in live.export()["cards"]}, {i: f"On {i}." for i in (A, B, "cccccccc")})
+        live.apply(gone, "Ann")
+        live.save()
+        live = board.Board(key)
+        self.assertEqual({i: p["text"] for i, p in live.state["pads"].items()}, {"cccccccc": "On cccccccc."})
+        self.assertEqual(str(live.pad(board.PARTY, A).get("pad", type=Text)), f"On {A}.")
+
     async def test_signed_words_keep_their_writer_and_read_as_plain_text(self):
         ann, _ = await self.join("Ann")
         await ann.send_json(new(A))
