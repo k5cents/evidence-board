@@ -58,6 +58,13 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+class Full(ValueError):
+    """A pad edit refused for want of room. The page is told which pad, so it can keep the words."""
+    def __init__(self, whose, id_):
+        super().__init__("that pad is full")
+        self.pad = {"page": "party" if whose == PARTY else "mine", "id": id_}
+
+
 def text(limit):
     def check(v):
         if not isinstance(v, str):
@@ -476,7 +483,7 @@ class Board:
         except Exception as err:
             raise ValueError("bad pad edit") from err
         if len(words) > PAD_LIMIT:
-            raise ValueError("that pad is full")
+            raise Full(*key)
         before = str(doc.get("pad", type=Text))
         doc.apply_update(update)
         self.pad_dirty.add(key)
@@ -523,14 +530,22 @@ class Board:
                 raise ValueError("that card isn't on the board")
             key = (whose, id_)
             # A browser coming back sends what it wrote while away.
+            full = None
             if msg.get("update"):
                 update = unpack(msg["update"])
-                self._merge(key, update, self.clients.get(ws) or "Someone")
-                await self._pass_on(ws, key, "pad-edit", msg["update"])
-                await self._show_peekers(key)
+                try:
+                    self._merge(key, update, self.clients.get(ws) or "Someone")
+                except Full as err:
+                    full = err  # still open it: they need to see what's there to make room
+                else:
+                    await self._pass_on(ws, key, "pad-edit", msg["update"])
+                    await self._show_peekers(key)
             self.reading[ws] = key
             await ws.send_json({"ev": "pad", "page": "party" if whose == PARTY else "mine", "id": id_,
-                                "update": base64.b64encode(self.pad(*key).get_update()).decode()})
+                                "update": base64.b64encode(self.pad(*key).get_update()).decode(),
+                                **({"refused": True} if full else {})})
+            if full:
+                raise full
             return True
         key = self.reading.get(ws)
         if not key:
@@ -898,7 +913,7 @@ async def live(request):
             except (ValueError, TypeError) as err:
                 if isinstance(err, Untied):
                     await ws.send_json({"ev": "del", "kind": "string", "id": msg["id"]})
-                await ws.send_json({"ev": "error", "text": str(err)})
+                await ws.send_json({"ev": "error", "text": str(err), **getattr(err, "pad", {})})
                 continue
             if events:
                 board.save_soon()

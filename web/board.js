@@ -66,16 +66,18 @@ function connect() {
     retry = Math.min(retry * 2, 10000);
   };
 }
+const online = () => ws?.readyState === 1 && seen;
 function send(msg) {
-  if (ws?.readyState === 1 && seen && !queue.length) ws.send(JSON.stringify(msg));
+  if (online() && !queue.length) ws.send(JSON.stringify(msg));
   else queue.push(msg);
 }
 // For what only matters right now: dropped, not queued, while offline.
 function signal(msg) {
-  if (ws?.readyState === 1 && seen) ws.send(JSON.stringify(msg));
+  if (online()) ws.send(JSON.stringify(msg));
 }
 function receive(msg) {
   if (msg.ev === "put") noteOther(msg.item);
+  if (msg.ev === "put" && msg.kind === "card" && !(past?.cards || cards).has(msg.item.id)) sendUnsaved(msg.item.id);
   if (past && ["put", "move", "del"].includes(msg.ev)) return keepUp(msg);
   if (msg.ev === "state") {
     leavePast();
@@ -120,7 +122,8 @@ function receive(msg) {
     reportWriting();
     goToLink();
     if (padOn && !cards.has(padOn)) closePad();
-    else if (sheet) joinPad(sheet.whole()); // back online: what you wrote while away goes too
+    sendUnsaved();
+    if (sheet?.at.key === keyOf(padPage, padOn)) joinPad(sheet.at, sheet.whole()); // back online: what you wrote while away goes too
     else if (padOn) showPad();
     else if (!$("pad").hidden) openPads();
     if (you) signal({ op: "pad-list" });
@@ -150,6 +153,7 @@ function receive(msg) {
   } else if (msg.ev === "ping") {
     showPing(msg.x, msg.y, msg.name);
   } else if (["pad", "pad-edit", "pad-aware"].includes(msg.ev)) {
+    if (msg.ev === "pad" && !msg.refused) unsaved.delete(keyOf(msg.page, msg.id));
     if (!sheet || msg.page !== padPage || msg.id !== padOn) return; // one you've since closed
     msg.ev === "pad-aware" ? sheet.seen(msg.update) : sheet.take(msg.update);
   } else if (msg.ev === "pads") {
@@ -170,6 +174,7 @@ function receive(msg) {
     if (!words) then?.replaceChildren(Object.assign(make("i", ""), { textContent: `Nothing on ${msg.player}'s page yet.` }));
     showFlips();
   } else if (msg.ev === "error") {
+    if (msg.id && sheet?.at.key === keyOf(msg.page, msg.id)) unsaved.set(sheet.at.key, sheet.at);
     toast(`That didn't save: ${msg.text}.`);
   }
 }
@@ -2146,9 +2151,9 @@ function padPages(page = padPage) {
 function openPads(page = padPage) {
   const was = padOn;
   closeMenus();
-  sheet?.destroy();
+  putAway();
   stopPeek();
-  sheet = padOn = null;
+  padOn = null;
   padPage = page;
   if (was && cards.has(was)) drawCard(was);
   $("pad").hidden = false;
@@ -2225,8 +2230,7 @@ function clearOfPad(id) {
   look();
 }
 function showPad() {
-  sheet?.destroy(); // which tells the others your cursor has gone
-  sheet = null;
+  putAway();
   stopPeek();
   const who = playerOf(padPage);
   const c = cards.get(padOn);
@@ -2262,20 +2266,46 @@ function showPad() {
     name: me || "Someone",
     color: INKS[colorFor(me)],
     hint: padPage === "mine" ? "Your own notes…" : "Everything else the party knows about this…",
-    send: (op, update) => signal({ op, update }),
+    send: (op, update) => (op === "pad-edit" ? sendWords(update) : signal({ op, update })),
     handOf: padPage === "party" ? (name) => playerHands[name] || "" : null, // the party's page is in everyone's own hand
   });
-  joinPad();
+  const key = keyOf(padPage, padOn);
+  sheet.at = unsaved.get(key) || { page: padPage, id: padOn, key };
+  if (sheet.at.update) sheet.take(sheet.at.update);
+  joinPad(sheet.at, sheet.at.update);
 }
 const NO_LINK = "Your own pad needs your personal link. Ask your DM for it. Nobody but you and your DM can read what you write there.";
 const notKept = (who) => `${who ? `${who}'s` : "Your"} own pad isn't kept day by day. Go back to the live board to read it.`;
-const joinPad = (update) => signal({ op: "pad", page: padPage, id: padOn, ...(update && { update }) });
+const joinPad = ({ page, id }, update) => signal({ op: "pad", page, id, ...(update && { update }) });
+/* Pads with words of yours that the server hasn't taken, because you were offline or the pad was full. They
+   are kept here when you leave the page, and go as the whole page, since sending a word twice does no harm. */
+const unsaved = new Map(); // key -> { page, id, key, and the page as you left it: update }
+const keyOf = (page, id) => `${page === "mine" ? `mine:${you}` : page} ${id}`; // whose, too: another player's link may be opened here
+function sendWords(update) {
+  if (online() && !unsaved.has(sheet.at.key)) return signal({ op: "pad-edit", update });
+  unsaved.set(sheet.at.key, sheet.at);
+  if (online()) joinPad(sheet.at, sheet.whole());
+}
+/* Send what's kept from pages that aren't open, or from one card's, then go back to the page that is. */
+function sendUnsaved(id) {
+  const kept = [...unsaved.values()].filter((p) => p !== sheet?.at && p.key === keyOf(p.page, p.id) && (!id || p.id === id));
+  const ready = kept.filter((p) => id || cards.has(p.id));
+  if (ready.length < kept.length) toast("A card was removed while you were away. What you wrote on its pad will be saved if the card is put back.");
+  ready.forEach((p) => joinPad(p, p.update));
+  if (ready.length) sheet ? joinPad(sheet.at, unsaved.has(sheet.at.key) && sheet.whole()) : signal({ op: "pad", id: "" });
+}
+/* Take the page off the pad, which tells the others your cursor has gone. */
+function putAway() {
+  if (sheet && unsaved.has(sheet.at.key)) sheet.at.update = sheet.whole();
+  sheet?.destroy();
+  sheet = null;
+}
 function closePad() {
   if ($("pad").hidden) return;
   const id = padOn;
-  sheet?.destroy();
+  putAway();
   stopPeek();
-  sheet = padOn = null;
+  padOn = null;
   $("pad").hidden = true;
   $("pad").classList.remove("contents");
   $("open-pads").setAttribute("aria-pressed", false);
