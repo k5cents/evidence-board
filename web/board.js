@@ -2205,12 +2205,14 @@ function openPads(page = padPage) {
   showContents();
   $("pad-sheet").querySelector("button")?.focus();
 }
+let resting = ""; // the entry the keyboard was on, kept while a list is on its way
 function showContents() {
   $("pad").classList.add("contents");
   $("pad-card").textContent = "All the pads";
   $("pad-card").title = "";
   for (const tab of $("pad-tabs").children) tab.setAttribute("aria-selected", tab.dataset.page === padPage);
-  const page = $("pad-sheet");
+  const page = $("pad-sheet"), on = document.activeElement;
+  if (on !== document.body) resting = page.contains(on) ? on.dataset.id || "" : "";
   page.replaceChildren();
   delete page.dataset.hand;
   const say = (words) => { $("pad-said").textContent = words; $("pad-said").hidden = !words; };
@@ -2228,6 +2230,7 @@ function showContents() {
   for (const id of ids) {
     const b = make("button", "", make("li", "", list));
     b.type = "button";
+    b.dataset.id = id;
     b.dataset.color = colorOf(cards.get(id));
     make("b", "", b).textContent = nameOf(cards.get(id));
     const words = padPage === "party" ? pads[id].text.trim().split("\n")[0] : lists[padPage][id];
@@ -2235,6 +2238,8 @@ function showContents() {
     if (padPage === "party" && pads[id].by) b.title = `Last written by ${pads[id].by}`;
     b.onclick = () => turnPad(id);
   }
+  if (resting) [...list.querySelectorAll("button")].find((b) => b.dataset.id === resting)?.focus({ preventScroll: true });
+  resting = "";
 }
 /* Go to a page of the pad, and to its card on the board. */
 function turnPad(id) {
