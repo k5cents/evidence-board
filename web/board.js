@@ -43,6 +43,8 @@ const rootOf = (id) => slipOf(id) || id;
 const tapedUnder = (id) => [...cards.values()].filter((c) => c.on === id)
   .sort((a, b) => (a.created || "~").localeCompare(b.created || "~") || a.id.localeCompare(b.id)); // yours, not yet saved, go last
 const nameOf = (c) => c.title || c.text?.split("\n")[0].slice(0, 60) || `Blank ${c.type}`;
+/* The Enter that picks a word in an input method isn't one for us. Safari says so only with the 229. */
+const composing = (e) => e.isComposing || e.keyCode === 229;
 const make = (tag, cls, parent) => {
   const e = document.createElement(tag);
   e.className = cls;
@@ -1202,7 +1204,7 @@ function closeFinder() {
 $("search").onclick = () => ($("finder").hidden ? openFinder() : closeFinder());
 $("find").oninput = () => { hit = -1; hits = []; countHits(); relight(); };
 $("find").onkeydown = (e) => {
-  if (e.key !== "Enter" || e.isComposing) return;
+  if (e.key !== "Enter" || composing(e)) return;
   e.preventDefault();
   const words = e.target.value.trim().toLowerCase();
   if (words) search(words);
@@ -1491,7 +1493,7 @@ $("mentions").addEventListener("click", (e) => {
 });
 /* Runs before the card's own keys, so Enter picks a title and Escape only closes the list. */
 $("cards").addEventListener("keydown", (e) => {
-  if (!offered || e.isComposing) return;
+  if (!offered || composing(e)) return;
   const key = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (key) markOffer(offered.at + key);
   else if (e.key === "Enter" || e.key === "Tab") takeMention($("mentions").children[offered.at].textContent);
@@ -1571,7 +1573,7 @@ $("world").addEventListener("focusout", (e) => {
   linkUp();
 });
 $("world").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.dataset.field === "title") {
+  if (e.key === "Enter" && !composing(e) && e.target.dataset.field === "title") {
     e.preventDefault();
     e.target.closest(".area") ? e.target.blur() : e.target.nextElementSibling.focus();
   }
