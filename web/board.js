@@ -181,9 +181,9 @@ function edit(op, kind, id, patch, { before, run } = {}) {
   if (past) return [];
   const msg = { op, kind, id, patch };
   const step = inverse(msg, before);
-  applyLocal(msg);
-  if (op === "del") drop(kind, id);
-  else if (op !== "restore") draw(kind, id);
+  if (op === "del") drop(kind, id); // which needs to see what the thing was
+  else applyLocal(msg);
+  if (op === "new" || op === "put") draw(kind, id);
   send(msg);
   return remember(step, run);
 }
@@ -535,8 +535,8 @@ function eraseCard(id) {
 }
 function dropCard(id) {
   const notes = tapedUnder(id), on = slipOf(id);
+  cards.delete(id); // first, or erasing could draw it again
   eraseCard(id);
-  cards.delete(id);
   if (id === padOn) closePad();
   else padTurned();
   notes.forEach((n) => dropCard(n.id)); // the server takes them too
