@@ -471,6 +471,60 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual((await self.until(bob, "writing"))["cards"], {})
         self.assertIsNone(self.app[board.BOARDS][self.url[3:]].saver)
 
+    async def test_an_edit_sent_again_is_not_applied_twice(self):
+        async def open_page():
+            ws = await self.client.ws_connect(self.url + "/live?page=" + "p" * 12)
+            return ws, (await ws.receive_json())["heard"]
+
+        def put(title, n):
+            return {"op": "put", "kind": "card", "id": A, "patch": {"title": title}, "n": n}
+
+        ann, heard = await open_page()
+        self.assertEqual(heard, 0)
+        bob, _ = await self.join("Bob")
+        await ann.send_json({**new(A), "n": 1})
+        await ann.send_json(put("Mine", 2))
+        await ann.send_json({**put("Bad", 3), "patch": {"x": "far"}})
+        self.assertEqual([(await self.until(ann, "ack"))["n"] for _ in range(3)], [1, 2, 3])  # a refused edit is done with too
+        # Nothing said so to Ann's page, as far as it knows. It comes back, and Bob has changed the card since.
+        await bob.send_json({"op": "put", "kind": "card", "id": A, "patch": {"title": "Bob's"}})
+        await self.until(bob, "put")
+        again, heard = await open_page()
+        self.assertEqual(heard, 3)
+        await again.send_json(put("Mine", 2))
+        self.assertEqual((await self.until(again, "ack"))["n"], 2)
+        self.assertEqual((await self.export())["cards"][0]["title"], "Bob's")
+        await again.send_json(put("Newer", 4))
+        await self.until(again, "ack")
+        self.assertEqual((await self.export())["cards"][0]["title"], "Newer")
+        # What was still on its way over the old connection can't undo that.
+        await ann.send_json(put("Mine", 4))
+        await self.until(ann, "ack")
+        self.assertEqual((await self.export())["cards"][0]["title"], "Newer")
+
+    async def test_edits_are_read_to_the_end_when_a_page_goes(self):
+        ann = await self.client.ws_connect(self.url + "/live?page=" + "p" * 12)
+        await ann.receive_json()
+        for n in range(1, 101):
+            await ann.send_json({**new(f"ccccc{n:03}"), "n": n})
+        ann._response.connection.transport.close()  # as when the tab is shut: no goodbye
+        await asyncio.sleep(0.5)
+        self.assertEqual(len((await self.export())["cards"]), 100)
+
+    async def test_numbered_edits(self):
+        live = self.app[board.BOARDS]
+        ann, state = await self.join("Ann")  # a page from before edits had numbers
+        self.assertEqual(state["heard"], 0)
+        await ann.send_json(new(A))
+        await self.until(ann, "put")
+        for bad in ("1", 0, True, 1.5, 2 ** 60):
+            await ann.send_json({**new(B), "n": bad})
+            self.assertIn("bad message", (await self.until(ann, "error"))["text"])
+        live = live[self.url[3:]]
+        for i in range(board.MAX_PAGES + 5):
+            live.repeat(f"page{i:08}", 1)
+        self.assertEqual(len(live.heard), board.MAX_PAGES)
+
     async def test_bad_edits_are_refused(self):
         ann, _ = await self.join("Ann")
         for m in (new("../x"), new(A, type="bomb"), new(A, x="1"), new(A, x=float("nan")),
@@ -857,7 +911,6 @@ class BoardTest(AioHTTPTestCase):
         await ann.send_json({"op": "pad", "page": "party", "id": A, "update": typed("Written away.")})
         # Told so, and shown what's there, to make room.
         got = await self.until(ann, "pad")
-        self.assertTrue(got["refused"])
         self.assertEqual(words(got["update"]), "b" * (board.PAD_LIMIT - 5))
         error = await self.until(ann, "error")
         self.assertEqual((error["text"], error["page"], error["id"]), ("that pad is full", "party", A))

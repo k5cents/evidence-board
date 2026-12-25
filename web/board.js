@@ -54,35 +54,54 @@ const make = (tag, cls, parent) => {
 };
 
 /* ---- connection: edits apply here at once, and queue while offline ---- */
-let ws, live = false, queue = [], retry = 500; // live: this connection has sent the board, and so who you are
+/* A dead connection can look open for minutes, so an edit stays in the queue until the server says it has
+   it. Each has a number, and the board comes with the last one the server took from this page, so what's
+   sent again on a new connection is only what never arrived. */
+const session = newId(), PATIENCE = 20000;
+let ws, live = false, answers = true, queue = [], count = 0, asked = 0, retry = 500; // live: this connection has sent the board, and so who you are
 function connect() {
-  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/live`);
-  ws.onmessage = (m) => receive(JSON.parse(m.data));
-  ws.onclose = () => {
-    live = false;
-    $("offline").hidden = !seen;
-    // A password was set or changed while this page was open.
-    fetch(location.href).then((r) => r.status === 401 && location.reload()).catch(() => {});
-    setTimeout(connect, retry);
-    retry = Math.min(retry * 2, 10000);
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/live?page=${session}`);
+  ws.onmessage = (m) => {
+    if (asked) asked = Date.now();
+    receive(JSON.parse(m.data));
   };
+  ws.onclose = lost;
 }
-const online = () => ws?.readyState === 1 && live;
+function lost() {
+  live = false;
+  asked = 0;
+  ws.onmessage = ws.onclose = null;
+  ws.close();
+  $("offline").hidden = !seen;
+  // A password was set or changed while this page was open.
+  fetch(location.href).then((r) => r.status === 401 && location.reload()).catch(() => {});
+  setTimeout(connect, retry);
+  retry = Math.min(retry * 2, 10000);
+}
+/* Something sent has had no answer, and nothing else has come either: try a new connection. */
+setInterval(() => asked && Date.now() - asked > PATIENCE && lost(), 5000);
 function send(msg) {
-  if (online() && !queue.length) ws.send(JSON.stringify(msg));
-  else queue.push(msg);
+  msg.n = ++count;
+  queue.push(msg);
+  signal(msg);
 }
-// For what only matters right now: dropped, not queued, while offline.
+// On its own, for what only matters right now: dropped, not queued, while offline.
 function signal(msg) {
-  if (online()) ws.send(JSON.stringify(msg));
+  if (!live) return;
+  if (msg.n && answers) asked ||= Date.now();
+  ws.send(JSON.stringify(msg));
+  if (msg.n && !answers) receive({ ev: "ack", n: msg.n });
 }
 function receive(msg) {
+  if (!live && msg.ev !== "state") return; // the board, when it comes, has this in it
   if (msg.ev === "put") noteOther(msg.item);
   if (msg.ev === "put" && msg.kind === "card" && !(past?.cards || cards).has(msg.item.id)) sendUnsaved(msg.item.id);
   if (past && ["put", "move", "del"].includes(msg.ev)) return keepUp(msg);
   if (msg.ev === "state") {
     leavePast();
-    const waiting = queue;
+    const other = msg.you && msg.you !== me; // another player's link was opened here: a handwriting was for the name that chose it
+    answers = "heard" in msg; // a server from before edits had numbers never says what it has
+    queue = queue.filter((m) => !(m.n <= msg.heard) && !(other && m.op === "hand"));
     cards.clear();
     strings.clear();
     areas.clear();
@@ -93,7 +112,7 @@ function receive(msg) {
     pads = msg.pads || {};
     for (const store of [cards, strings, areas]) store.forEach(noteOther);
     notePads(pads);
-    waiting.forEach(applyLocal);
+    queue.forEach(applyLocal);
     $("name").textContent = document.title = msg.name;
     playerColors = Object.assign(Object.create(null), msg.colors);
     you = msg.you || "";
@@ -115,16 +134,16 @@ function receive(msg) {
     retry = 500;
     $("offline").hidden = true;
     if (me) ws.send(JSON.stringify({ op: "who", name: me }));
-    waiting.forEach((m) => {
-      ws.send(JSON.stringify(m));
+    [...queue].forEach((m) => {
+      signal(m);
       if (m.op === "move") noteMoves(m.items);
     });
-    queue = [];
     writingOn = "";
     reportWriting();
     goToLink();
     if (padOn && !cards.has(padOn)) closePad();
     if (sheet && sheet.at.key !== keyOf(padPage, padOn)) putAway(); // your own page, but another player's link was opened since
+    unsaved.forEach((p) => Object.assign(p, { n: Infinity, whole: true }));
     sendUnsaved();
     if (sheet?.at.key === keyOf(padPage, padOn)) joinPad(sheet.at, sheet.whole()); // back online: what you wrote while away goes too
     else if (padOn) showPad();
@@ -141,7 +160,9 @@ function receive(msg) {
     store.set(item.id, item);
     draw(msg.kind, item.id);
   } else if (msg.ev === "move") {
-    place(msg.items.filter(([kind, id]) => !dragging(kind, id)));
+    // Not one you've moved since: your own move can come back late, over a connection that has died.
+    const moving = new Set(queue.flatMap((m) => (m.op === "move" ? m.items.map(([, id]) => id) : [])));
+    place(msg.items.filter(([kind, id]) => !dragging(kind, id) && !moving.has(id)));
   } else if (msg.ev === "del") {
     drop(msg.kind, msg.id);
   } else if (msg.ev === "hand") {
@@ -156,7 +177,6 @@ function receive(msg) {
   } else if (msg.ev === "ping") {
     showPing(msg.x, msg.y, msg.name);
   } else if (["pad", "pad-edit", "pad-aware"].includes(msg.ev)) {
-    if (msg.ev === "pad" && !msg.refused) unsaved.delete(keyOf(msg.page, msg.id));
     if (!sheet || msg.page !== padPage || msg.id !== padOn) return; // one you've since closed
     msg.ev === "pad-aware" ? sheet.seen(msg.update) : sheet.take(msg.update);
   } else if (msg.ev === "pads") {
@@ -176,8 +196,22 @@ function receive(msg) {
     if (then) then.textContent = msg.text;
     if (!words) then?.replaceChildren(Object.assign(make("i", ""), { textContent: `Nothing on ${msg.player}'s page yet.` }));
     showFlips();
+  } else if (msg.ev === "ack") {
+    while (queue[0]?.n <= msg.n) queue.shift();
+    unsaved.forEach((p, key) => {
+      if (p.n > msg.n) return;
+      p.whole = false;
+      unsaved.delete(key);
+    });
+    if (!queue.length && ![...unsaved.values()].some((p) => p.n < Infinity)) asked = 0;
   } else if (msg.ev === "error") {
-    if (msg.id && sheet?.at.key === keyOf(msg.page, msg.id)) unsaved.set(sheet.at.key, sheet.at);
+    const pad = unsaved.get(keyOf(msg.page, msg.id)) || [...unsaved.values()].find((p) => p.n === msg.n);
+    if (pad && (pad.n <= msg.n || !pad.whole)) {
+      const more = pad.n > msg.n; // edits sent since, which mean nothing without the one refused
+      pad.whole = true;
+      pad.n = Infinity;
+      if (more) sheet?.at === pad ? joinPad(pad, sheet.whole()) : sendUnsaved(pad.id);
+    }
     toast(`That didn't save: ${msg.text}.`);
   }
 }
@@ -834,7 +868,7 @@ $("view").addEventListener("pointermove", (e) => {
     }
     if (Date.now() - lastSent > 60) {
       lastSent = Date.now();
-      if (ws?.readyState === 1) sendPlaces(there);
+      if (live) sendPlaces(there);
     }
   } else if (drag.mode === "box") {
     const r = drawFrame(drag, e);
@@ -2273,21 +2307,32 @@ function showPad() {
     handOf: padPage === "party" ? (name) => playerHands[name] || "" : null, // the party's page is in everyone's own hand
   });
   const key = keyOf(padPage, padOn);
-  sheet.at = unsaved.get(key) || { page: padPage, id: padOn, key };
+  sheet.at = unsaved.get(key) || { page: padPage, id: padOn, key, n: 0 };
   if (sheet.at.update) sheet.take(sheet.at.update);
   joinPad(sheet.at, sheet.at.update);
 }
 const NO_LINK = "Your own pad needs your personal link. Ask your DM for it. Nobody but you and your DM can read what you write there.";
 const notKept = (who) => `${who ? `${who}'s` : "Your"} own pad isn't kept day by day. Go back to the live board to read it.`;
-const joinPad = ({ page, id }, update) => signal({ op: "pad", page, id, ...(update && { update }) });
-/* Pads with words of yours that the server hasn't taken, because you were offline or the pad was full. They
-   are kept here when you leave the page, and go as the whole page, since sending a word twice does no harm. */
-const unsaved = new Map(); // key -> { page, id, key, and the page as you left it: update }
+/* Pads with words of yours that the server hasn't said it has. They are kept here when you leave the page.
+   Words sent over a connection that's gone, or refused because the pad was full, go again as the whole page,
+   since sending a word twice does no harm. */
+const unsaved = new Map(); // key -> { page, id, key, update: the page as you left it, n: the number it last went with, or Infinity if
+                           // it has still to go, whole: until the server has it, send all of it and not just what's new }
 const keyOf = (page, id) => `${page === "mine" ? `mine:${you}` : page} ${id}`; // whose, too: another player's link may be opened here
+function joinPad(at, update) {
+  if (update) {
+    unsaved.set(at.key, at);
+    at.whole = true;
+    at.n = live ? ++count : Infinity;
+  }
+  signal({ op: "pad", page: at.page, id: at.id, ...(update && { update, n: at.n }) });
+}
 function sendWords(update) {
-  if (online() && !unsaved.has(sheet.at.key)) return signal({ op: "pad-edit", update });
-  unsaved.set(sheet.at.key, sheet.at);
-  if (online()) joinPad(sheet.at, sheet.whole());
+  const { at } = sheet;
+  if (!live || at.whole) return joinPad(at, sheet.whole());
+  unsaved.set(at.key, at);
+  at.n = ++count;
+  signal({ op: "pad-edit", update, n: at.n });
 }
 /* Send what's kept from pages that aren't open, or from one card's, then go back to the page that is. */
 function sendUnsaved(id) {
