@@ -222,6 +222,32 @@ class BoardTest(AioHTTPTestCase):
         live.apply({"op": "put", "kind": "card", "id": N, "patch": {"on": A}}, "Bob")
         self.assertEqual(len(live.taped(A)), 2)
 
+    async def test_a_note_comes_back_loose_if_its_card_cannot_hold_it(self):
+        live = board.Board(self.url[3:])
+        N, M = "nnnnnnnn", "mmmmmmmm"
+        for m in (new(A), new(B), new(N, on=A, x=10), new(M, on=B, x=20)):
+            live.apply(m, "Ann")
+        for id_ in (N, M, A):
+            live.apply({"op": "del", "kind": "card", "id": id_}, "Ann")
+        live.apply({"op": "restore", "kind": "card", "id": N}, "Ann")  # its card is gone
+        live.apply({"op": "put", "kind": "card", "id": B, "patch": {"on": N}}, "Bob")
+        [event] = live.apply({"op": "restore", "kind": "card", "id": M}, "Ann")  # its card is a taped note now
+        self.assertEqual((event["item"]["id"], event["item"]["on"], event["item"]["x"]), (M, "", 20))
+        self.assertEqual({i: c["on"] for i, c in live.state["cards"].items()}, {N: "", B: N, M: ""})
+        self.assertEqual(len(live.apply(new(S, "string", **{"from": N, "to": M}), "Bob")), 1)
+
+    async def test_a_string_waits_for_both_its_cards_to_come_back(self):
+        for order in ((A, B), (B, A), (S, A, B), (A, S, B)):
+            live = board.Board(self.url[3:])
+            for m in (new(A), new(B), new(S, "string", **{"from": A, "to": B, "label": "why"})):
+                live.apply(m, "Ann")
+            kinds = {A: "card", B: "card", S: "string"}
+            for id_ in ((S, A, B) if S in order else (A, B)):
+                live.apply({"op": "del", "kind": kinds[id_], "id": id_}, "Ann")
+            for id_ in order:
+                live.apply({"op": "restore", "kind": kinds[id_], "id": id_}, "Ann")
+            self.assertEqual([s["label"] for s in live.state["strings"].values()], ["why"], order)
+
     async def test_moving_a_group(self):
         ann, _ = await self.join("Ann")
         bob, _ = await self.join("Bob")

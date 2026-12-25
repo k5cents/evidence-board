@@ -273,6 +273,8 @@ class Board:
         if kind == "string":
             strings = [item]
         else:
+            if item.get("on") and (item["on"] not in self.state["cards"] or self.state["cards"][item["on"]].get("on")):
+                item["on"] = ""  # what it was taped under is gone, or taped under another now
             self.items(kind)[id_] = item
             events.append({"ev": "put", "kind": kind, "item": item})
         for n in notes:
@@ -283,6 +285,8 @@ class Board:
             if self._can_tie(s["from"], s["to"]):
                 self.state["strings"][s["id"]] = s
                 events.append({"ev": "put", "kind": "string", "item": s})
+            elif gone := [i for i in (s["from"], s["to"]) if i not in self.state["cards"] and i in self.trash]:
+                self.trash[gone[0]][2].append(s)  # it comes back with that card instead
         return events
 
     def _delete(self, items, kind, id_):
