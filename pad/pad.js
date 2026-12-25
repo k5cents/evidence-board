@@ -3,7 +3,7 @@
    through Pad.mount, and carries what it sends over its own WebSocket. */
 import * as Y from "yjs";
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
-import { yCollab } from "y-codemirror.next";
+import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import { EditorView, Decoration, keymap, placeholder } from "@codemirror/view";
 import { EditorState, StateField, StateEffect, RangeSetBuilder } from "@codemirror/state";
 import { defaultKeymap } from "@codemirror/commands";
@@ -46,8 +46,11 @@ export function mount(parent, { name, color, hint = "", limit = 20000, send, han
     if (origin !== REMOTE) send("pad-aware", toBase64(encodeAwarenessUpdate(awareness, [...added, ...updated, ...removed])));
     else if (added.length && awareness.getLocalState()) send("pad-aware", mine()); // someone new: show them where you are
   });
-  awareness.setLocalStateField("user", { name, color, colorLight: `${color}33` });
-  const undo = new Y.UndoManager(ytext);
+  const introduce = () => awareness.setLocalStateField("user", { name, color, colorLight: `${color}33` });
+  introduce();
+  // Only your own typing, which yCollab adds here. By default it would also take in the tidying
+  // Yjs does after others' edits, and an undo would be spent on that.
+  const undo = new Y.UndoManager(ytext, { trackedOrigins: new Set() });
   // Typing stops at the limit. Others' edits always land, or the copies would drift apart.
   const full = EditorState.transactionFilter.of((tr) =>
     tr.docChanged && tr.newDoc.length > limit && tr.newDoc.length > tr.startState.doc.length &&
@@ -56,7 +59,7 @@ export function mount(parent, { name, color, hint = "", limit = 20000, send, han
     parent,
     state: EditorState.create({
       doc: ytext.toString(),
-      extensions: [keymap.of(defaultKeymap), EditorView.lineWrapping, placeholder(hint), full, writing,
+      extensions: [keymap.of([...yUndoManagerKeymap, ...defaultKeymap]), EditorView.lineWrapping, placeholder(hint), full, writing,
         EditorView.contentAttributes.of({ "aria-label": hint, spellcheck: "true" }),
         yCollab(ytext, awareness, { undoManager: undo })],
     }),
@@ -79,7 +82,7 @@ export function mount(parent, { name, color, hint = "", limit = 20000, send, han
     });
   };
   ytext.observe((event, tr) => {
-    if (handOf && tr.local && tr.origin !== SIGNING && tr.origin !== REMOTE && !(tr.origin instanceof Y.UndoManager)) {
+    if (handOf && tr.local && tr.origin !== SIGNING && tr.origin !== REMOTE && !undo.undoing) { // undo may bring back others' words; redo only yours
       let at = 0;
       for (const { insert, retain, attributes } of event.delta) {
         if (retain) at += retain;
@@ -94,6 +97,11 @@ export function mount(parent, { name, color, hint = "", limit = 20000, send, han
   });
   return {
     redraw: signLater, // after someone changes their handwriting
+    rename(to, ink) { // what you type from here on is signed with the new name
+      name = to;
+      color = ink;
+      introduce();
+    },
     take: (data) => Y.applyUpdate(doc, fromBase64(data), REMOTE),
     seen: (data) => applyAwarenessUpdate(awareness, fromBase64(data), REMOTE),
     whole: () => toBase64(Y.encodeStateAsUpdate(doc)),
