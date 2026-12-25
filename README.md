@@ -99,7 +99,24 @@ Run these with `docker compose exec evidence-board` in front. With more than one
 - **`python board.py link Name`** makes a new personal link for that player (with more than one board, `link Name <key>`). Their old one stops working, and so do the cookies it left once those pages reload. Their pages stay as they were.
 - **`python board.py link --dm`** makes a new link for the DM, and the old one stops working the same way.
 
-Everything is in `data/`: `<key>.json` is the board, `<key>.lock` its hashed password and `<key>.people` the hashed personal links, `<key>.dm` the DM's. `pads/<key>/` holds the pads: `party.json`, and a `player-….json` for each player's own. `backups/` keeps a copy of the board from the start of each active day, up to 60, and recap and rewind read from those. The board file includes the party's pads as plain text, so the backups include them too. The players' own pads aren't backed up, so back up `data/` yourself. To replace a leaked link, stop the server, rename both to a new key, and start it again.
+Everything is in `data/`: `<key>.json` is the board, `<key>.lock` its hashed password and `<key>.people` the hashed personal links, `<key>.dm` the DM's. `pads/<key>/` holds the pads: `party.json`, and a `player-….json` for each player's own. `backups/` keeps a copy of the board from the start of each active day, up to 60, and recap and rewind read from those. The board file includes the party's pads as plain text, so the backups include them too. The players' own pads aren't backed up, so back up `data/` yourself.
+
+### If a link leaks
+
+Every link to a board contains its key, so give the board a new key. That means renaming everything in `data/` that has the old one in its name: `<key>.json`, `<key>.lock`, `<key>.people`, `<key>.dm`, the folder `pads/<key>/` and every `backups/<key>-….json`. Stop the server first, or it will write the old files again:
+
+```bash
+docker compose stop
+old=the-old-key
+new=$(openssl rand -hex 16)
+find data -depth -name "${old:?}*" | while read -r f; do sudo mv "$f" "${f%/*}/${new:?}${f##*/$old}"; done
+docker compose start
+echo "/b/$new"
+```
+
+Without Docker, stop and start `board.py serve` yourself and leave out `sudo`.
+
+The old links then open nothing. The cards, pads, backups and password stay as they were, but every device needs the new link and has to enter the password again. Make new personal links too, with `python board.py link Name` for each player and `python board.py link --dm`. Until you do, the old ones still work for anyone who puts the new key in them.
 
 ## Tests
 
