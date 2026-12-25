@@ -124,6 +124,13 @@ The old links then open nothing. The cards, pads, backups and password stay as t
 .venv/bin/python -m unittest discover tests
 ```
 
+One test puts two players on a board in real browsers, and is skipped unless you add Playwright. GitHub runs all the tests on every pull request.
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt && .venv/bin/playwright install --only-shell chromium
+.venv/bin/python -m unittest tests.test_two_players
+```
+
 ## The pad editor
 
 The pads use [Yjs](https://github.com/yjs/yjs) to merge everyone's typing, and [CodeMirror](https://codemirror.net) to edit. On the server, [pycrdt](https://github.com/y-crdt/pycrdt) merges and stores the same documents. The browser side is bundled once into `web/vendor/pad.js` and committed, so running the board needs no Node. To update it, change the versions in `pad/package.json`, then:
