@@ -488,6 +488,45 @@ class BoardTest(AioHTTPTestCase):
             await board.shutdown(self.app)
         self.assertEqual(board.Board(keys[1]).state["cards"][A]["title"], "kept")
 
+    async def test_saved_when_the_server_stops(self):
+        ann, _ = await self.join("Ann")
+        await ann.send_json(new(A, title="just in time"))
+        await self.until(ann, "put")
+        self.assertEqual(board.Board(self.url[3:]).state["cards"], {})  # it waits a second for more
+        await self.client.close()
+        self.assertEqual(board.Board(self.url[3:]).state["cards"][A]["title"], "just in time")
+
+    async def test_only_so_many_backups_are_kept(self):
+        key, backups = self.url[3:], board.DATA / "backups"
+        backups.mkdir()
+        for name in [f"{key}-2020-{m:02}-{d:02}" for m in (1, 2, 3) for d in range(1, 29)] + ["x" * 22 + "-2020-01-01"]:
+            (backups / f"{name}.json").write_text("{}")
+        live = board.Board(key)
+        live.save()
+        kept = [day["day"] for day in live.days()]
+        self.assertEqual((len(kept), kept[0], kept[-1]), (board.KEEP_BACKUPS, "2020-01-26", board.now()[:10]))
+        self.assertTrue((backups / f"{'x' * 22}-2020-01-01.json").exists())  # another board's
+
+    def test_only_the_server_can_read_the_secrets(self):
+        key = self.url[3:]
+        self.addCleanup(os.umask, os.umask(0))
+        for _ in range(2):  # made, then replaced
+            board.set_password(key, "correct horse")
+            board.issue_link(key, "Ann")
+            board.issue_dm_link(key)
+            for path in (board.lock_path(key), board.people_path(key), board.dm_path(key)):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600, path.suffix)
+
+    async def test_every_answer_keeps_the_link_private_and_scripts_out(self):
+        for path in (self.url, self.url + "/export.json", "/static/board.js", "/b/nope"):
+            sent = (await self.client.get(path)).headers
+            for rule in ("default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"):
+                self.assertIn(rule, sent["Content-Security-Policy"].split("; "), path)
+            self.assertEqual(sent["Referrer-Policy"], "no-referrer", path)
+            self.assertEqual(sent["X-Content-Type-Options"], "nosniff", path)
+            self.assertEqual(sent["X-Robots-Tag"], "noindex, nofollow", path)
+            self.assertEqual(sent["Cache-Control"], "no-cache", path)
+
     async def test_password_guards_every_route(self):
         key = self.url[3:]
         self.assertEqual((await self.client.get(self.url)).status, 200)
@@ -498,9 +537,11 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual((await self.client.get("/static/favicon.svg")).status, 200)
         self.assertNotIn("Case", await page.text())
         (board.DATA / "backups").mkdir()
-        (board.DATA / "backups" / f"{key}-2026-01-02.json").write_text('{"name": "Case"}')
+        (board.DATA / "backups" / f"{key}-2026-01-02.json").write_text((board.DATA / f"{key}.json").read_text())
         for path in ("/export.json", "/live", "/days", "/days/2026-01-02"):
             self.assertEqual((await self.client.get(self.url + path)).status, 401, path)
+        # Nor is a copy of it a board of its own, with no password.
+        self.assertEqual((await self.client.get(f"/b/backups%2F{key}-2026-01-02/export.json")).status, 404)
 
         bad = await self.client.post(self.url + "/unlock", data={"password": "wrong"})
         self.assertEqual(bad.status, 401)
@@ -521,6 +562,15 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual((await self.client.get(self.url, headers=jar)).status, 401)
         board.set_password(key, "")
         self.assertEqual((await self.client.get(self.url)).status, 200)
+
+    async def test_the_limit_goes_by_the_address_the_proxy_saw(self):
+        board.set_password(self.url[3:], "correct horse")
+        got = []
+        for i in range(board.MAX_MISSES + 1):  # the visitor's own claim comes first, and changes
+            r = await self.client.post(self.url + "/unlock", data={"password": "no"},
+                                       headers={"X-Forwarded-For": f"6.6.6.{i}, 1.1.1.1"})
+            got.append(r.status)
+        self.assertEqual(got, [401] * board.MAX_MISSES + [429])
 
     async def test_guessing_is_limited(self):
         board.set_password(self.url[3:], "correct horse")
@@ -785,6 +835,7 @@ class BoardTest(AioHTTPTestCase):
         await ann.send_json({"op": "pad-edit", "update": typed("Ireena is the one.")})
         got = await self.until(dm, "pad-peek")
         self.assertEqual((got["player"], got["id"], got["text"]), ("Ann", A, "Ireena is the one."))
+        await dm.send_json({"op": "pad-edit", "update": typed("DM was here.")})  # with her page open: dropped
         await dm.send_json({"op": "pad-list", "player": "Ann"})
         self.assertEqual((await self.until(dm, "pad-list"))["pages"], {A: "Ireena is the one."})
         # Nobody else can, the DM can't write there, and only players with links have pads to read.
@@ -793,7 +844,6 @@ class BoardTest(AioHTTPTestCase):
                        (dm, {"op": "pad", "page": "mine", "id": A})):
             await ws.send_json(op)
             self.assertIn("error", (await self.until(ws, "error"))["ev"])
-        await dm.send_json({"op": "pad-edit", "update": typed("DM was here.")})  # reading nothing: dropped
         await dm.send_json({"op": "pad-peek", "id": ""})
         await ann.send_json({"op": "pad-edit", "update": typed(" More.")})
         await ann.send_json({"op": "ping", "x": 0, "y": 0})
