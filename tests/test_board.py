@@ -90,6 +90,15 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual(self.link(*words), (key, "Ann"))
         self.assertEqual(self.link("--dm", key), (key, "the DM"))
 
+    def test_new_checks_the_people_before_making_a_board(self):
+        for people, why in (("Ann:red,:blue", "no name"), (" :red", "no name"), ("Ann:pink", "Unknown color"),
+                            ("Ann:red,Ann", "twice"), ("x" * 31, "too long")):
+            self.assertIn(why, self.refused("new", "Another", "--people", people))
+        self.assertEqual(board.board_keys(), [self.key])
+        r = self.run_cli("new", "Another", "--people", "Ann:red, Bob,")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(set(board.read_people(r.stdout.split("\n")[0][3:])), {"Ann", "Bob"})
+
 
 class BoardTest(AioHTTPTestCase):
     async def get_application(self):

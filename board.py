@@ -981,7 +981,14 @@ if __name__ == "__main__":
         pairs = [[x.strip() for x in p.partition(":")[::2]] for p in args.people.split(",") if p.strip()]
         if bad := [c for _, c in pairs if c and c not in COLORS]:
             sys.exit(f"Unknown color {bad[0]}. Use one of: {', '.join(COLORS)}.")
-        key = create(args.name, [n for n, _ in pairs], {n: c for n, c in pairs if c})
+        names = [n for n, _ in pairs]
+        if not all(names):
+            sys.exit("Someone in --people has no name. Write them as Ann:red,Bob:blue.")
+        if long := [n for n in names if len(n) > 30]:
+            sys.exit(f"{long[0]} is too long. Names can have up to 30 characters.")
+        if twice := [n for n in names if names.count(n) > 1]:
+            sys.exit(f"{twice[0]} is in --people twice.")
+        key = create(args.name, names, {n: c for n, c in pairs if c})
         print("/b/" + key)
         for n, _ in pairs:
             print(f"  {n}: {issue_link(key, n)}")
