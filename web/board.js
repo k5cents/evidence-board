@@ -1445,12 +1445,15 @@ function offerMentions(box) {
     .sort((a, b) => plain(b).startsWith(words) - plain(a).startsWith(words) || a.localeCompare(b)).slice(0, 6);
   if (!titles.length) return closeMentions();
   offered = { box, at: 0 };
-  $("mentions").replaceChildren(...titles.map((t) => {
+  $("mentions").replaceChildren(...titles.map((t, i) => {
     const b = make("button", "");
+    b.id = `mention-${i}`;
+    b.setAttribute("role", "option");
     b.textContent = t;
     b.tabIndex = -1;
     return b;
   }));
+  box.setAttribute("aria-controls", "mentions");
   markOffer(0);
   const spot = at.getRangeAt(0).getBoundingClientRect();
   $("mentions").hidden = false;
@@ -1460,9 +1463,14 @@ function offerMentions(box) {
 function markOffer(i) {
   const all = [...$("mentions").children];
   offered.at = (i + all.length) % all.length;
-  all.forEach((b, n) => b.classList.toggle("on", n === offered.at));
+  all.forEach((b, n) => {
+    b.classList.toggle("on", n === offered.at);
+    b.setAttribute("aria-selected", n === offered.at);
+  });
+  offered.box.setAttribute("aria-activedescendant", all[offered.at].id); // the focus stays in the card
 }
 function closeMentions() {
+  for (const a of ["aria-controls", "aria-activedescendant"]) offered?.box.removeAttribute(a);
   offered = null;
   $("mentions").hidden = true;
 }
