@@ -65,6 +65,7 @@ class CommandLineTest(unittest.TestCase):
     def test_link_needs_a_key_only_with_several_boards(self):
         self.assertEqual(self.link("Ann"), (self.key, "Ann"))
         self.assertEqual(self.link("--dm"), (self.key, "the DM"))
+        self.assertIn("No such board", self.refused("link", self.key[:-1]))  # a mistyped key
         for words in ([], [self.key], [" "]):
             self.assertIn("Say whose link", self.refused("link", *words))
         other = board.create("Another", [])

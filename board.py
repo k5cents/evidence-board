@@ -1005,6 +1005,8 @@ if __name__ == "__main__":
             name, key = key or "", name  # the key may also come first
         if not name.strip():
             sys.exit("Say whose link: board.py link Name [key], or board.py link --dm [key] for the DM's.")
+        if not key and KEY.fullmatch(name.rsplit("/", 1)[-1]):
+            sys.exit("No such board. For a player really called that, add the board's key.")
         print(issue_link(pick(key), name))
         print("Any earlier link for that name stops working.")
     elif args.cmd == "export":
