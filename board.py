@@ -335,11 +335,11 @@ class Board:
         touched = {whose for whose, _ in self.pad_dirty}
         for whose, id_ in self.pad_dirty:
             self.pad_files[whose][id_] = base64.b64encode(self.docs[(whose, id_)].get_update()).decode()
-        self.pad_dirty.clear()
         for whose in touched:
             path = self.pad_path(whose)
             path.parent.mkdir(parents=True, exist_ok=True)
             write(path, self.pad_files[whose])
+        self.pad_dirty.clear()
 
     def days(self):
         """The saved copies, oldest first: each is the board as that day's first edit found it."""
@@ -352,11 +352,23 @@ class Board:
                 found.append({"day": day, "at": at.isoformat(timespec="seconds")})
         return found
 
+    def try_save(self):
+        try:
+            self.save()
+        except Exception as err:
+            # Not the whole error: it can hold the board's key, or its words.
+            print(f"A board didn't save: {getattr(err, 'strerror', None) or type(err).__name__}", file=sys.stderr, flush=True)
+            return False
+        return True
+
     def save_soon(self):
         async def later():
-            await asyncio.sleep(1)
+            wait = 1
+            await asyncio.sleep(wait)
+            while not self.try_save():
+                wait = min(wait * 2, 30)
+                await asyncio.sleep(wait)
             self.saver = None
-            self.save()
             if self.pad_news:
                 news = {id_: self.state["pads"][id_] for id_ in self.pad_news if id_ in self.state["pads"]}
                 self.pad_news.clear()
@@ -908,7 +920,7 @@ async def shutdown(app):
             await ws.close(code=1012)
         if board.saver:
             board.saver.cancel()
-            board.save()
+            board.try_save()  # one that can't be saved mustn't stop the next
 
 
 async def healthz(request):

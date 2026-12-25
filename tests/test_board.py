@@ -6,9 +6,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import base64
+import io
 import json
 import os
 import subprocess
+from unittest import mock
 
 import board
 from aiohttp.test_utils import AioHTTPTestCase
@@ -120,9 +122,9 @@ class BoardTest(AioHTTPTestCase):
             pass
         return ws, state
 
-    async def until(self, ws, ev):
+    async def until(self, ws, ev, timeout=2):
         while True:
-            msg = await ws.receive_json(timeout=2)
+            msg = await ws.receive_json(timeout=timeout)
             if msg["ev"] == ev:
                 return msg
 
@@ -433,6 +435,27 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual((kept["cards"][A]["author"], kept["strings"][S]["label"]), ("Zoe", "why"))
         self.assertEqual((kept["areas"]["rrrrrrrr"]["title"], kept["hands"]), ("", {"Zoe": "pen"}))
         self.assertEqual(len((await self.export())["cards"]), 2)
+
+    async def test_a_save_that_fails_is_reported_and_tried_again(self):
+        ann, _ = await self.join("Ann")
+        await ann.send_json(new(A, title="kept"))
+        await self.until(ann, "put")
+        await ann.send_json({"op": "pad", "page": "party", "id": A})
+        await self.until(ann, "pad")
+        await ann.send_json({"op": "pad-edit", "update": typed("Kept too.")})
+        written, fails = board.write, ["party"]  # the pad's file, the first time
+
+        def full(path, state):
+            if path.stem in fails:
+                fails.remove(path.stem)
+                raise OSError(28, "No space left on device", str(path))
+            written(path, state)
+        with mock.patch.object(board, "write", full), mock.patch("sys.stderr", io.StringIO()) as log:
+            self.assertEqual((await self.until(ann, "pads", timeout=8))["pads"][A]["text"], "Kept too.")
+        self.assertEqual(log.getvalue(), "A board didn't save: No space left on device\n")
+        again = board.Board(self.url[3:])
+        self.assertEqual(again.state["cards"][A]["title"], "kept")
+        self.assertEqual(str(again.pad(board.PARTY, A).get("pad", type=Text)), "Kept too.")
 
     async def test_password_guards_every_route(self):
         key = self.url[3:]
