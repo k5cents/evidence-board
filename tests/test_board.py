@@ -7,6 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import base64
 import json
+import os
+import subprocess
 
 import board
 from aiohttp.test_utils import AioHTTPTestCase
@@ -34,6 +36,48 @@ def words(update):
     doc = Doc()
     doc.apply_update(base64.b64decode(update))
     return str(doc.get("pad", type=Text))
+
+
+class CommandLineTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        board.DATA = Path(tmp.name)
+        self.key = board.create("Case", ["Ann"])
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, board.__file__, *args], capture_output=True, text=True,
+                              env={**os.environ, "BOARD_DATA": str(board.DATA)})
+
+    def link(self, *args):
+        """Whose link it made, on which board."""
+        r = self.run_cli("link", *args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        _, _, key, _, token = r.stdout.split("\n")[0].split("/")
+        return key, "the DM" if board.is_dm(key, token) else board.holder(key, token)
+
+    def refused(self, *args):
+        r = self.run_cli(*args)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        return r.stderr
+
+    def test_link_needs_a_key_only_with_several_boards(self):
+        self.assertEqual(self.link("Ann"), (self.key, "Ann"))
+        self.assertEqual(self.link("--dm"), (self.key, "the DM"))
+        for words in ([], [self.key], [" "]):
+            self.assertIn("Say whose link", self.refused("link", *words))
+        other = board.create("Another", [])
+        self.assertIn("Say which key", self.refused("link", "Ann"))
+        self.assertIn("Say which key", self.refused("link", "--dm"))
+        self.assertIn("No such board", self.refused("link", "Ann", "Bob"))
+        self.assertIn("has no name", self.refused("link", "--dm", "Ann", other))
+        for key in (self.key, other):
+            for words in (["Ann", key], [key, "Ann"], ["Ann", "/b/" + key]):
+                self.assertEqual(self.link(*words), (key, "Ann"))
+            self.assertEqual(self.link("--dm", key), (key, "the DM"))
+            self.assertEqual(self.link(key, "--dm"), (key, "the DM"))
+        self.assertEqual(set(board.read_people(self.key)), {"Ann"})
 
 
 class BoardTest(AioHTTPTestCase):
