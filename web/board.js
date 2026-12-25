@@ -1475,11 +1475,11 @@ function takeMention(title) {
 }
 // The list goes when the caret leaves the "[[", or Enter would write over whatever it moved to.
 document.addEventListener("selectionchange", () => offered && offerMentions(offered.box));
-$("mentions").addEventListener("pointerdown", (e) => {
-  e.preventDefault(); // stay in the card
+$("mentions").addEventListener("mousedown", (e) => e.preventDefault()); // stay in the card
+// Not before the click: with the list gone, a tap would go on to press what was under it.
+$("mentions").addEventListener("click", (e) => {
   if (offered && e.target.closest("button")) takeMention(e.target.textContent);
 });
-$("mentions").addEventListener("mousedown", (e) => e.preventDefault());
 /* Runs before the card's own keys, so Enter picks a title and Escape only closes the list. */
 $("cards").addEventListener("keydown", (e) => {
   if (!offered || e.isComposing) return;
