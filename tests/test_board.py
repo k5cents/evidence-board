@@ -182,6 +182,24 @@ class BoardTest(AioHTTPTestCase):
         with self.assertRaisesRegex(ValueError, "no longer has that"):
             live.apply({**back, "id": A}, "Ann")
 
+    async def test_a_second_string_between_two_cards_comes_down_again(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        for m in (new(A), new(B), new(S, "string", **{"from": A, "to": B})):
+            await ann.send_json(m)
+            await self.until(bob, "put")
+        late = new("tttttttt", "string", **{"from": B, "to": A, "label": "Bob's reason"})
+        await bob.send_json(late)
+        self.assertEqual(await bob.receive_json(timeout=2), {"ev": "del", "kind": "string", "id": "tttttttt"})
+        self.assertIn("tied already", (await self.until(bob, "error"))["text"])
+        await bob.send_json({"op": "ping", "x": 0, "y": 0})
+        while (msg := await ann.receive_json(timeout=2))["ev"] != "ping":
+            self.assertNotEqual(msg["ev"], "del")  # nobody else ever saw it
+        await ann.send_json(new(S, "string", **{"from": A, "to": B}))  # the same one sent twice is no mistake
+        await ann.send_json({"op": "ping", "x": 0, "y": 0})
+        self.assertEqual((await bob.receive_json(timeout=2))["ev"], "ping")
+        self.assertEqual([s["id"] for s in (await self.export())["strings"]], [S])
+
     async def test_cut_string_comes_back_as_it_was(self):
         live = board.Board(self.url[3:])
         tie = new(S, "string", **{"from": A, "to": B, "label": "owes money"})
@@ -212,7 +230,8 @@ class BoardTest(AioHTTPTestCase):
         for bad in (new("cccccccc", on=N), new("dddddddd", on="gonegone")):
             with self.assertRaises(ValueError):
                 live.apply(bad, "Bob")
-        self.assertEqual(live.apply(new(S, "string", **{"from": N, "to": B}), "Bob"), [])
+        with self.assertRaises(ValueError):
+            live.apply(new(S, "string", **{"from": N, "to": B}), "Bob")
         live.apply(new(S, "string", **{"from": A, "to": B}), "Bob")
         for under in (A, N):  # B is tied, and A has notes of its own
             with self.assertRaises(ValueError):

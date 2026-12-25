@@ -119,6 +119,10 @@ def stamp(v):
     return v
 
 
+class Untied(ValueError):
+    """A string the board won't take. The page that tied it has drawn it already, so it must come down there."""
+
+
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
              "x": coord, "y": coord, "color": color, "stamp": stamp, "important": flag, "on": tape},
@@ -243,7 +247,7 @@ class Board:
         if kind == "string":
             a, b = item.get("from"), item.get("to")
             if a == b or not self._can_tie(a, b):
-                return []
+                raise Untied("those two are tied already, or can't be now")
         if item.get("on"):
             self._check_tape(id_, item["on"])
         item.update(author=who, created=now(), updated=now(), updated_by=who)
@@ -862,6 +866,8 @@ async def live(request):
                     continue
                 events = board.apply(msg, board.clients.get(ws) or "Someone")
             except (ValueError, TypeError) as err:
+                if isinstance(err, Untied):
+                    await ws.send_json({"ev": "del", "kind": "string", "id": msg["id"]})
                 await ws.send_json({"ev": "error", "text": str(err)})
                 continue
             if events:
