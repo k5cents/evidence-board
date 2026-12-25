@@ -107,6 +107,7 @@ function receive(msg) {
     offerNames(msg.people || []);
     offerHands();
     findFresh();
+    if (following && !cards.has(following)) follow(null);
     writers = {};
     redrawAll();
     if (!seen) fit();
