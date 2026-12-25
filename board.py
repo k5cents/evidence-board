@@ -119,6 +119,10 @@ def stamp(v):
     return v
 
 
+class Untied(ValueError):
+    """A string the board won't take. The page that tied it has drawn it already, so it must come down there."""
+
+
 FIELDS = {
     "card": {"type": card_type, "title": text(120), "text": text(4000),
              "x": coord, "y": coord, "color": color, "stamp": stamp, "important": flag, "on": tape},
@@ -141,6 +145,8 @@ class Board:
         self.state.setdefault("areas", {})  # boards from before areas
         self.state.setdefault("hands", {})  # name -> handwriting, for those who chose one
         self.state.setdefault("pads", {})  # card id -> the party pad's words, for search, recap and export
+        # What was removed before now can't be undone any more. The pads' own files still have the words.
+        self.state["pads"] = {i: p for i, p in self.state["pads"].items() if i in self.state["cards"]}
         self.clients = {}  # websocket -> display name
         self.verified = {}  # websocket -> the name its personal link proves
         self.reading = {}  # websocket -> (whose, card id) of the pad it has open
@@ -182,9 +188,9 @@ class Board:
         if op == "new":
             return self._new(items, kind, id_, msg, who)
         if op == "put":
+            patch = self._clean(kind, msg)
             if id_ not in items:
                 return []  # somebody else removed it first
-            patch = self._clean(kind, msg)
             if kind == "string":
                 patch.pop("from", None)
                 patch.pop("to", None)
@@ -199,6 +205,8 @@ class Board:
             return self._delete(items, kind, id_)
         if op == "restore" and self.trash.get(id_, ("",))[0] == kind:
             return self._restore(id_)
+        if op == "restore" and not self._around(id_):
+            raise ValueError("the board no longer has that to bring back")  # it restarted since, most likely
         return []
 
     def _hand(self, style, who):
@@ -241,7 +249,7 @@ class Board:
         if kind == "string":
             a, b = item.get("from"), item.get("to")
             if a == b or not self._can_tie(a, b):
-                return []
+                raise Untied("those two are tied already, or can't be now")
         if item.get("on"):
             self._check_tape(id_, item["on"])
         item.update(author=who, created=now(), updated=now(), updated_by=who)
@@ -267,12 +275,19 @@ class Board:
         return a in cards and b in cards and not any(
             {s["from"], s["to"]} == {a, b} for s in self.state["strings"].values())
 
+    def _around(self, id_):
+        """Whether something is on the board, or removed but still there to bring back, by itself or with its card."""
+        return id_ in self.trash or any(id_ in self.items(kind) for kind in FIELDS) or any(
+            id_ == x["id"] for _, _, strings, notes in self.trash.values() for x in strings + notes)
+
     def _restore(self, id_):
         kind, item, strings, notes = self.trash.pop(id_)
         events = []
         if kind == "string":
             strings = [item]
         else:
+            if item.get("on") and (item["on"] not in self.state["cards"] or self.state["cards"][item["on"]].get("on")):
+                item["on"] = ""  # what it was taped under is gone, or taped under another now
             self.items(kind)[id_] = item
             events.append({"ev": "put", "kind": kind, "item": item})
         for n in notes:
@@ -283,6 +298,8 @@ class Board:
             if self._can_tie(s["from"], s["to"]):
                 self.state["strings"][s["id"]] = s
                 events.append({"ev": "put", "kind": "string", "item": s})
+            elif gone := [i for i in (s["from"], s["to"]) if i not in self.state["cards"] and i in self.trash]:
+                self.trash[gone[0]][2].append(s)  # it comes back with that card instead
         return events
 
     def _delete(self, items, kind, id_):
@@ -851,6 +868,8 @@ async def live(request):
                     continue
                 events = board.apply(msg, board.clients.get(ws) or "Someone")
             except (ValueError, TypeError) as err:
+                if isinstance(err, Untied):
+                    await ws.send_json({"ev": "del", "kind": "string", "id": msg["id"]})
                 await ws.send_json({"ev": "error", "text": str(err)})
                 continue
             if events:

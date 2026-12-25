@@ -168,6 +168,38 @@ class BoardTest(AioHTTPTestCase):
         await self.until(ann, "put")
         self.assertEqual(len((await self.export())["strings"]), 1)
 
+    async def test_undoing_a_removal_from_before_a_restart_says_it_failed(self):
+        live = board.Board(self.url[3:])
+        back = {"op": "restore", "kind": "card"}
+        for m in (new(A), new(B, on=A), {"op": "del", "kind": "card", "id": A}):
+            live.apply(m, "Ann")
+        self.assertEqual(live.apply({**back, "id": B}, "Ann"), [])  # it comes back with its card
+        self.assertEqual(len(live.apply({**back, "id": A}, "Ann")), 2)
+        self.assertEqual(live.apply({**back, "id": A}, "Bob"), [])  # it's back already
+        live.apply({"op": "del", "kind": "card", "id": A}, "Ann")
+        live.save()
+        live = board.Board(self.url[3:])
+        with self.assertRaisesRegex(ValueError, "no longer has that"):
+            live.apply({**back, "id": A}, "Ann")
+
+    async def test_a_second_string_between_two_cards_comes_down_again(self):
+        ann, _ = await self.join("Ann")
+        bob, _ = await self.join("Bob")
+        for m in (new(A), new(B), new(S, "string", **{"from": A, "to": B})):
+            await ann.send_json(m)
+            await self.until(bob, "put")
+        late = new("tttttttt", "string", **{"from": B, "to": A, "label": "Bob's reason"})
+        await bob.send_json(late)
+        self.assertEqual(await bob.receive_json(timeout=2), {"ev": "del", "kind": "string", "id": "tttttttt"})
+        self.assertIn("tied already", (await self.until(bob, "error"))["text"])
+        await bob.send_json({"op": "ping", "x": 0, "y": 0})
+        while (msg := await ann.receive_json(timeout=2))["ev"] != "ping":
+            self.assertNotEqual(msg["ev"], "del")  # nobody else ever saw it
+        await ann.send_json(new(S, "string", **{"from": A, "to": B}))  # the same one sent twice is no mistake
+        await ann.send_json({"op": "ping", "x": 0, "y": 0})
+        self.assertEqual((await bob.receive_json(timeout=2))["ev"], "ping")
+        self.assertEqual([s["id"] for s in (await self.export())["strings"]], [S])
+
     async def test_cut_string_comes_back_as_it_was(self):
         live = board.Board(self.url[3:])
         tie = new(S, "string", **{"from": A, "to": B, "label": "owes money"})
@@ -198,7 +230,8 @@ class BoardTest(AioHTTPTestCase):
         for bad in (new("cccccccc", on=N), new("dddddddd", on="gonegone")):
             with self.assertRaises(ValueError):
                 live.apply(bad, "Bob")
-        self.assertEqual(live.apply(new(S, "string", **{"from": N, "to": B}), "Bob"), [])
+        with self.assertRaises(ValueError):
+            live.apply(new(S, "string", **{"from": N, "to": B}), "Bob")
         live.apply(new(S, "string", **{"from": A, "to": B}), "Bob")
         for under in (A, N):  # B is tied, and A has notes of its own
             with self.assertRaises(ValueError):
@@ -221,6 +254,32 @@ class BoardTest(AioHTTPTestCase):
         live.apply({"op": "del", "kind": "string", "id": "tttttttt"}, "Bob")
         live.apply({"op": "put", "kind": "card", "id": N, "patch": {"on": A}}, "Bob")
         self.assertEqual(len(live.taped(A)), 2)
+
+    async def test_a_note_comes_back_loose_if_its_card_cannot_hold_it(self):
+        live = board.Board(self.url[3:])
+        N, M = "nnnnnnnn", "mmmmmmmm"
+        for m in (new(A), new(B), new(N, on=A, x=10), new(M, on=B, x=20)):
+            live.apply(m, "Ann")
+        for id_ in (N, M, A):
+            live.apply({"op": "del", "kind": "card", "id": id_}, "Ann")
+        live.apply({"op": "restore", "kind": "card", "id": N}, "Ann")  # its card is gone
+        live.apply({"op": "put", "kind": "card", "id": B, "patch": {"on": N}}, "Bob")
+        [event] = live.apply({"op": "restore", "kind": "card", "id": M}, "Ann")  # its card is a taped note now
+        self.assertEqual((event["item"]["id"], event["item"]["on"], event["item"]["x"]), (M, "", 20))
+        self.assertEqual({i: c["on"] for i, c in live.state["cards"].items()}, {N: "", B: N, M: ""})
+        self.assertEqual(len(live.apply(new(S, "string", **{"from": N, "to": M}), "Bob")), 1)
+
+    async def test_a_string_waits_for_both_its_cards_to_come_back(self):
+        for order in ((A, B), (B, A), (S, A, B), (A, S, B)):
+            live = board.Board(self.url[3:])
+            for m in (new(A), new(B), new(S, "string", **{"from": A, "to": B, "label": "why"})):
+                live.apply(m, "Ann")
+            kinds = {A: "card", B: "card", S: "string"}
+            for id_ in ((S, A, B) if S in order else (A, B)):
+                live.apply({"op": "del", "kind": kinds[id_], "id": id_}, "Ann")
+            for id_ in order:
+                live.apply({"op": "restore", "kind": kinds[id_], "id": id_}, "Ann")
+            self.assertEqual([s["label"] for s in live.state["strings"].values()], ["why"], order)
 
     async def test_moving_a_group(self):
         ann, _ = await self.join("Ann")
@@ -339,7 +398,8 @@ class BoardTest(AioHTTPTestCase):
     async def test_bad_edits_are_refused(self):
         ann, _ = await self.join("Ann")
         for m in (new("../x"), new(A, type="bomb"), new(A, x="1"), new(A, x=float("nan")),
-                  {"op": "new", "kind": "card", "id": A}, [], "x"):
+                  {"op": "new", "kind": "card", "id": A}, {"op": "put", "kind": "card", "id": A},
+                  {"op": "put", "kind": "card", "id": A, "patch": 7}, [], "x"):
             await ann.send_json(m)
             await self.until(ann, "error")
         self.assertEqual((await self.export())["cards"], [])
@@ -500,6 +560,24 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(words((await self.until(cat, "pad"))["update"]), "Signed by Kolyan.")
         again = board.Board(self.url[3:])
         self.assertEqual(str(again.pad(board.PARTY, A).get("pad", type=Text)), "Signed by Kolyan.")
+
+    async def test_a_removed_cards_pad_goes_once_it_cannot_come_back(self):
+        key = self.url[3:]
+        live = board.Board(key)
+        live.save_soon = lambda: None
+        for id_, on in ((A, ""), (B, A), ("cccccccc", "")):
+            live.apply(new(id_, on=on), "Ann")
+            live._merge((board.PARTY, id_), base64.b64decode(typed(f"On {id_}.")), "Ann")
+        gone = {"op": "del", "kind": "card", "id": A}
+        live.apply(gone, "Ann")
+        live.save()
+        live.apply({**gone, "op": "restore"}, "Ann")  # undone while the server still can: nothing lost
+        self.assertEqual({c["id"]: c["pad"] for c in live.export()["cards"]}, {i: f"On {i}." for i in (A, B, "cccccccc")})
+        live.apply(gone, "Ann")
+        live.save()
+        live = board.Board(key)
+        self.assertEqual({i: p["text"] for i, p in live.state["pads"].items()}, {"cccccccc": "On cccccccc."})
+        self.assertEqual(str(live.pad(board.PARTY, A).get("pad", type=Text)), f"On {A}.")
 
     async def test_signed_words_keep_their_writer_and_read_as_plain_text(self):
         ann, _ = await self.join("Ann")
