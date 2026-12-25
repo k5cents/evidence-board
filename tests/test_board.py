@@ -503,12 +503,17 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual((await self.export())["cards"][0]["title"], "Newer")
 
     async def test_edits_are_read_to_the_end_when_a_page_goes(self):
+        async def signal(self, ws, msg, busy=board.Board.signal):
+            if msg["n"] == 1:
+                await asyncio.sleep(0.3)  # the rest come in meanwhile
+                ws[board.LINE].abort()  # and then she's gone, so no answer can reach her
+            return await busy(self, ws, msg)
         ann = await self.client.ws_connect(self.url + "/live?page=" + "p" * 12)
         await ann.receive_json()
-        for n in range(1, 101):
-            await ann.send_json({**new(f"ccccc{n:03}"), "n": n})
-        ann._response.connection.transport.close()  # as when the tab is shut: no goodbye
-        await asyncio.sleep(0.5)
+        with mock.patch.object(board.Board, "signal", signal):
+            for n in range(1, 101):
+                await ann.send_json({**new(f"ccccc{n:03}"), "n": n})
+            await asyncio.sleep(0.6)
         self.assertEqual(len((await self.export())["cards"]), 100)
 
     async def test_numbered_edits(self):
