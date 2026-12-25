@@ -1955,8 +1955,10 @@ function keepUp(msg) {
       const item = past[`${kind}s`].get(id);
       if (item) past[`${kind}s`].set(id, { ...item, x, y });
     }
-  } else if (msg.ev === "del") past[`${msg.kind}s`].delete(msg.id);
-  else {
+  } else if (msg.ev === "del") {
+    past[`${msg.kind}s`].delete(msg.id);
+    if (fresh.delete(msg.id)) showFresh();
+  } else {
     if (msg.kind === "card") noteChange(msg.item, past.cards.get(msg.item.id));
     past[`${msg.kind}s`].set(msg.item.id, msg.item);
   }
