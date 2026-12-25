@@ -107,6 +107,7 @@ function receive(msg) {
     offerNames(msg.people || []);
     offerHands();
     findFresh();
+    if (following && !cards.has(following)) follow(null);
     writers = {};
     redrawAll();
     if (!seen) fit();
@@ -132,7 +133,7 @@ function receive(msg) {
   } else if (msg.ev === "put") {
     const store = storeOf(msg.kind);
     const item = msg.item;
-    if (dragging(msg.kind, item.id) || (store.has(item.id) && Date.now() - (lastMoved.get(item.id) || 0) < 3000)) {
+    if (store.has(item.id) && (dragging(msg.kind, item.id) || Date.now() - (lastMoved.get(item.id) || 0) < 3000)) {
       item.x = store.get(item.id).x;
       item.y = store.get(item.id).y;
     }
