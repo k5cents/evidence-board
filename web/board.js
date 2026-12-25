@@ -75,6 +75,7 @@ function signal(msg) {
   if (ws?.readyState === 1 && seen) ws.send(JSON.stringify(msg));
 }
 function receive(msg) {
+  if (msg.ev === "put") noteOther(msg.item);
   if (past && ["put", "move", "del"].includes(msg.ev)) return keepUp(msg);
   if (msg.ev === "state") {
     leavePast();
@@ -87,6 +88,8 @@ function receive(msg) {
     Object.values(msg.areas || {}).forEach((a) => areas.set(a.id, a));
     playerHands = Object.assign(Object.create(null), msg.hands); // names can be anything, even "constructor"
     pads = msg.pads || {};
+    for (const store of [cards, strings, areas]) store.forEach(noteOther);
+    notePads(pads);
     waiting.forEach(applyLocal);
     $("name").textContent = document.title = msg.name;
     playerColors = Object.assign(Object.create(null), msg.colors);
@@ -151,6 +154,7 @@ function receive(msg) {
     msg.ev === "pad-aware" ? sheet.seen(msg.update) : sheet.take(msg.update);
   } else if (msg.ev === "pads") {
     Object.assign(past ? past.pads : pads, msg.pads);
+    notePads(msg.pads);
     if (!past) Object.keys(msg.pads).forEach((id) => cards.has(id) && drawCard(id));
     if (!past) padTurned();
   } else if (msg.ev === "pad-list") {
@@ -177,10 +181,10 @@ function applyLocal(m) {
   if (m.op === "put" && store.has(m.id)) Object.assign(store.get(m.id), m.patch);
   if (m.op === "del") store.delete(m.id);
 }
-function edit(op, kind, id, patch, { before, run } = {}) {
+function edit(op, kind, id, patch, { before, run, had } = {}) {
   if (past) return [];
   const msg = { op, kind, id, patch };
-  const step = inverse(msg, before);
+  const step = inverse(msg, before, had);
   if (op === "del") drop(kind, id); // which needs to see what the thing was
   else applyLocal(msg);
   if (op === "new" || op === "put") draw(kind, id);
@@ -217,9 +221,21 @@ function shift(items, before = placesOf(items)) {
 
 /* ---- undo: each entry is the list of steps that reverses one thing you did ---- */
 let done = [], undone = [], gathering = null;
-function inverse({ op, kind, id, patch }, before) {
-  if (op === "del") return { op: "restore", kind, id };
-  if (op !== "put") return { op: "del", kind, id, made: op === "new" };
+const touched = new Map(); // id -> when someone else last changed it, even if you changed it after them
+const noteOther = (x) => (x.updated_by || me) !== me && touched.set(x.id, x.updated);
+const notePads = (all) => Object.entries(all).forEach(([id, p]) => noteOther({ id: `${id} pad`, updated_by: p.by, updated: p.updated }));
+const theirs = (x) => touched.get(x.id) || ((x.author || me) !== me && x.created); // your own changes don't count
+/* A thing and all that goes with it when it's removed: a card's string, the notes under it and its pad. */
+function goesWith(kind, id) {
+  const all = [storeOf(kind).get(id)];
+  if (kind === "card") all.push(...stringsOf(id), ...tapedUnder(id));
+  if (kind === "card" && pads[id]?.text.trim()) all.push({ id: `${id} pad` });
+  return all.filter(Boolean);
+}
+/* had: when others had last changed all that, so putting it back and removing it again can tell what's new. */
+function inverse({ op, kind, id, patch }, before, had = {}) {
+  if (op === "del") return { op: "restore", kind, id, had: Object.fromEntries(goesWith(kind, id).map((x) => [x.id, theirs(x)])) };
+  if (op !== "put") return { op: "del", kind, id, had };
   const now = storeOf(kind).get(id);
   before ||= Object.fromEntries(Object.keys(patch).map((k) => [k, now[k] ?? (k === "important" ? false : "")])); // older cards lack some fields
   return { op, kind, id, patch: before, mine: patch };
@@ -271,14 +287,12 @@ function takeBack(s) {
   const item = storeOf(s.kind).get(s.id);
   if (s.op === "restore") {
     if (item) return false;
-    edit("restore", s.kind, s.id);
+    edit("restore", s.kind, s.id, undefined, { had: s.had });
     return true;
   }
   if (!item) return false;
   if (s.op === "del") {
-    const others = (x) => (x.updated_by || me) !== me;
-    const tied = s.kind === "card" ? stringsOf(s.id) : [];
-    if (s.made && (others(item) || tied.some(others))) return false;
+    if (goesWith(s.kind, s.id).some((x) => theirs(x) && theirs(x) !== s.had[x.id])) return false;
     edit("del", s.kind, s.id);
     return true;
   }
@@ -981,7 +995,7 @@ function addNote(id) {
 }
 function removeCards(ids) {
   const what = ids.length > 1 ? `${ids.length} cards` : nameOf(cards.get(ids[0]));
-  const entry = together(() => ids.forEach((id) => edit("del", "card", id)));
+  const entry = together(() => ids.filter((id) => !ids.includes(slipOf(id))).forEach((id) => edit("del", "card", id))); // notes go with their card
   toast(`${what} removed.`, () => reverse(entry, done, undone));
 }
 
