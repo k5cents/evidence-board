@@ -534,6 +534,14 @@ class BoardTest(AioHTTPTestCase):
         r = await self.client.post(self.url + "/unlock", data=right, headers=other, allow_redirects=False)
         self.assertEqual(r.status, 303)
 
+    async def test_the_limit_goes_by_the_address_the_proxy_adds(self):
+        board.set_password(self.url[3:], "correct horse")
+        for sent in (("6.6.6.6, 1.1.1.1",), ("6.6.6.6", "1.1.1.1")):  # added to the visitor's line, or as another
+            await self.client.post(self.url + "/unlock", data={"password": "no"},
+                                   headers=[("X-Forwarded-For", v) for v in sent])
+            self.assertEqual([addr for addr, _ in self.app[board.MISSES]], ["1.1.1.1"])
+        self.assertEqual(len(self.app[board.MISSES]["1.1.1.1", self.url[3:]]), 2)
+
     async def test_each_board_counts_its_own_wrong_tries(self):
         other = "/b/" + board.create("Other", [])
         board.set_password(self.url[3:], "correct horse")

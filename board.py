@@ -794,7 +794,8 @@ async def unlock(request):
     if not isinstance(password, str):
         raise web.HTTPBadRequest()
     # The reverse proxy must set this header itself (Caddy does); see the README.
-    addr = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[-1].strip()
+    # Some proxies add a line of their own, so it's the last address of the last line.
+    addr = (request.headers.getall("X-Forwarded-For", None) or [request.remote or ""])[-1].split(",")[-1].strip()
     who = (addr, board.key)  # each board keeps its own count, so opening one doesn't clear another's
     misses, cutoff = request.app[MISSES], time.monotonic() - MISS_WINDOW
     for old in [w for w, times in misses.items() if times[-1] < cutoff]:
