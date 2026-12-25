@@ -232,7 +232,7 @@ body:not(.past) :is(.card:hover, .card.picked, .card:focus-within) .by { display
 #tools .zoom { display: flex; padding: 0; }
 #tools .zoom > * { flex: 1; padding: 0; text-align: center; font-size: 20px; line-height: 1; }
 #tools .zoom > * + * { border-left: 1px solid #ffffff26; }
-#tools button:hover { background: #ffffff1f; }
+#tools button:not([aria-pressed=true]):hover { background: #ffffff1f; }
 #tools [aria-pressed=true] { background: var(--paper); color: var(--ink); }
 
 /* new card: one round brass button in the bottom-right corner, opening a menu of kinds */
@@ -286,6 +286,8 @@ body:not(.past) :is(.card:hover, .card.picked, .card:focus-within) .by { display
 .past #view { filter: sepia(.45); }
 .past .card, .past .title, .past .text, .past .pin, .past .area-title, .past .label { cursor: grab; }
 
+/* the menus go over the pad, which is at 6 */
+#knot, #colors, #maker, #mentions { z-index: 7; }
 #knot { position: fixed; width: 250px; padding: 12px; background: var(--paper); box-shadow: 0 6px 24px #000a; display: grid; gap: 8px; }
 #knot > label { font-size: 13px; }
 .check { display: flex; gap: 8px; align-items: center; }
@@ -322,7 +324,7 @@ input:not([type=checkbox], [type=range]) { width: 100%; font-size: 16px; padding
 #how dd { margin: 0; }
 kbd { font: inherit; font-weight: 700; padding: 1px 6px; border: 1px solid #0006; background: #fff; white-space: nowrap; }
 #people button::before { content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 10px; border-radius: 50%; background: var(--c); vertical-align: -1px; }
-#toast { position: fixed; bottom: max(24px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); background: var(--iron); color: var(--paper); padding: 8px 14px; white-space: nowrap; }
+#toast { position: fixed; z-index: 7; bottom: max(24px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); background: var(--iron); color: var(--paper); padding: 8px 14px; white-space: nowrap; }
 #toast button { border: 0; background: none; color: var(--brass); text-decoration: underline; margin-left: 10px; }
 dialog { border: 1px solid var(--brass); background: var(--paper); color: var(--ink); padding: 22px; width: min(380px, 92vw); }
 dialog::backdrop { background: #140c07b0; }
@@ -360,6 +362,10 @@ dialog select { margin-left: 8px; padding: 6px; border: 1px solid #0007; border-
 }
 @media (max-width: 600px) { #pad { bottom: max(12px, env(safe-area-inset-bottom)); } } /* a full sheet on a phone */
 .padding #corner { right: calc(min(420px, 100vw - 24px) + 24px); max-width: calc(100vw - min(420px, 100vw - 24px) - 48px); }
+@media (max-width: 600px) { /* and the pad moves down to make room for the message that stays */
+  .padding #offline { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; }
+  .padding:has(#offline:not([hidden])) #pad { top: calc(max(12px, env(safe-area-inset-top)) + 64px); }
+}
 #pad header { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 14px; }
 #pad-card { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 0; text-align: left; color: var(--brass); font-weight: 700; font-size: 16px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

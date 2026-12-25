@@ -2075,6 +2075,7 @@ function openPad(id, page = padPage, focus = false) {
   if (!cards.has(id)) return;
   const was = padOn;
   if (id !== was || page !== padPage || !sheet) {
+    closeMenus();
     padOn = id;
     padPage = page;
     $("pad").hidden = false;
@@ -2087,6 +2088,13 @@ function openPad(id, page = padPage, focus = false) {
   clearOfPad(id);
   if (focus) sheet?.focus();
 }
+/* They sit above the pad, so they mustn't stay up over it. */
+function closeMenus() {
+  closeKnot(true);
+  closeColors();
+  closeMaker();
+}
+$("pad").addEventListener("pointerdown", closeMenus);
 /* The pages with words on them, on the party's pad or your own, in order of the cards' names.
    The page you're on stays in the list while it's blank, so you can flip on from it. */
 function padPages(page = padPage) {
@@ -2098,6 +2106,7 @@ function padPages(page = padPage) {
 /* The pad on its own, open at its contents: every card with something written behind it. */
 function openPads(page = padPage) {
   const was = padOn;
+  closeMenus();
   sheet?.destroy();
   stopPeek();
   sheet = padOn = null;
