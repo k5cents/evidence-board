@@ -2289,8 +2289,9 @@ function toast(text, undo) {
   toastTimer = setTimeout(() => ($("toast").hidden = true), 8000);
 }
 function setName(name) {
-  me = name.trim();
-  if (!me) return;
+  name = name.trim();
+  if (!name) return;
+  me = name;
   localStorage.setItem(nameKey, me);
   $("me").textContent = `You're ${me}`;
   $("my-hand").hidden = false;
