@@ -239,8 +239,7 @@ function remember(step, run) {
 }
 function together(work) {
   const steps = (gathering = []);
-  work();
-  gathering = null;
+  try { work(); } finally { gathering = null; }
   if (steps.length) done.push(steps);
   if (done.length > 100) done.shift();
   undone = [];
@@ -1993,6 +1992,8 @@ async function rewind() {
   if (past) return;
   blurEditing();
   closeKnot(true);
+  closeColors();
+  closeMaker();
   closeFinder();
   follow(null);
   tie(null);
