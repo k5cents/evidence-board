@@ -871,13 +871,14 @@ async def live(request):
     await ws.prepare(request)
     # The DM is told whose own pads there are to read: everyone with a personal link but themselves.
     players = sorted((p for p in read_people(board.key) if p != you), key=str.casefold) if dm else None
-    await ws.send_json({"ev": "state", **board.state, "you": you, **({"players": players} if dm else {})})
+    # On the list before the board is sent: that can take a while, and edits made meanwhile follow it.
     board.clients[ws] = you
     if you:
         board.verified[ws] = you
     if dm:
         board.dms.add(ws)
     try:
+        await ws.send_json({"ev": "state", **board.state, "you": you, **({"players": players} if dm else {})})
         async for raw in ws:
             if raw.type != WSMsgType.TEXT:
                 continue

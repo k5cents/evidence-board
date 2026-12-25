@@ -15,6 +15,7 @@ import subprocess
 from unittest import mock
 
 import board
+from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase
 from pycrdt import Doc, Text
 
@@ -147,6 +148,37 @@ class BoardTest(AioHTTPTestCase):
         self.assertEqual(out["strings"][0]["from_title"], "The butler")
         self.assertEqual(out["strings"][0]["to_title"], "He did it")
         self.assertFalse(any(c["loose"] for c in out["cards"]))
+
+    async def test_edits_made_while_you_load_follow_the_board(self):
+        ann, _ = await self.join("Ann")
+        loaded, send = asyncio.Event(), web.WebSocketResponse.send_json
+
+        async def slow(ws, event):
+            await send(ws, event)
+            if event["ev"] == "state":
+                await loaded.wait()
+
+        with mock.patch.object(web.WebSocketResponse, "send_json", slow):
+            bob = await self.client.ws_connect(self.url + "/live")
+            self.assertEqual((await bob.receive_json())["cards"], {})
+            await ann.send_json(new(A, title="Meanwhile"))
+            await self.until(ann, "put")
+            loaded.set()
+            self.assertEqual((await self.until(bob, "put"))["item"]["title"], "Meanwhile")
+
+    async def test_leaving_while_the_board_loads_leaves_nobody_behind(self):
+        ann, _ = await self.join("Ann")
+        live, send = self.app[board.BOARDS][self.url[3:]], web.WebSocketResponse.send_json
+
+        async def gone(ws, event):
+            if event["ev"] == "state":
+                raise ConnectionResetError
+            await send(ws, event)
+
+        with mock.patch.object(web.WebSocketResponse, "send_json", gone), self.assertLogs("aiohttp.server"):
+            bob = await self.client.ws_connect(self.url + "/live")
+            await bob.receive()
+        self.assertEqual(list(live.clients.values()), ["Ann"])
 
     async def test_a_card_can_change_category(self):
         live = board.Board(self.url[3:])
