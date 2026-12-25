@@ -129,7 +129,7 @@ The old links then open nothing. The cards, pads, backups and password stay as t
 The pads use [Yjs](https://github.com/yjs/yjs) to merge everyone's typing, and [CodeMirror](https://codemirror.net) to edit. On the server, [pycrdt](https://github.com/y-crdt/pycrdt) merges and stores the same documents. The browser side is bundled once into `web/vendor/pad.js` and committed, so running the board needs no Node. To update it, change the versions in `pad/package.json`, then:
 
 ```bash
-cd pad && npm ci && npm run build
+cd pad && npm install && npm run build
 ```
 
 ## Fonts
