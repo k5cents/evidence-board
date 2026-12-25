@@ -1872,7 +1872,8 @@ async function boardOn(day) {
   }
   return copies.get(day);
 }
-const noDays = () => toast("Couldn't fetch the earlier days. Check your connection.");
+const NO_DAYS = "Couldn't fetch the earlier days. Check your connection.";
+const noDays = () => toast(NO_DAYS);
 
 /* ---- recap: what changed since one of those days, as text to paste elsewhere ---- */
 function recap(was, at) {
@@ -1912,13 +1913,24 @@ $("open-recap").onclick = async () => {
   $("since").replaceChildren(...days.reverse().map(({ day, at }) => Object.assign(document.createElement("option"), { value: day, textContent: when(at) })));
   const write = async () => {
     const { day, at } = days[$("since").selectedIndex];
-    try { $("recap-text").value = recap(await boardOn(day), at); } catch { return noDays(); }
+    $("recap-text").value = "";
+    $("recap-size").textContent = "Fetching that day…";
+    $("copy-recap").disabled = true;
+    const was = await boardOn(day).catch(() => null);
+    if ($("since").value !== day) return false; // another was picked while it loaded
+    if (!was) {
+      $("recap-size").textContent = NO_DAYS;
+      return false;
+    }
+    $("recap-text").value = recap(was, at);
     const n = $("recap-text").value.length;
     $("recap-size").textContent = `${n.toLocaleString()} characters.${n > 2000 ? " Discord takes 2,000 in one message." : ""}`;
+    $("copy-recap").disabled = false;
+    return true;
   };
   $("since").onchange = write;
-  await write();
-  $("recap").showModal();
+  if (await write()) $("recap").showModal();
+  else noDays();
 };
 $("copy-recap").onclick = () => {
   copyText($("recap-text").value, "Recap copied.");
