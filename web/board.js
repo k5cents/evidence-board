@@ -58,7 +58,7 @@ const make = (tag, cls, parent) => {
    it. Each has a number, and the board comes with the last one the server took from this page, so what's
    sent again on a new connection is only what never arrived. */
 const session = newId(), PATIENCE = 20000;
-let ws, live = false, queue = [], count = 0, asked = 0, retry = 500; // live: this connection has sent the board, and so who you are
+let ws, live = false, answers = true, queue = [], count = 0, asked = 0, retry = 500; // live: this connection has sent the board, and so who you are
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/live?page=${session}`);
   ws.onmessage = (m) => {
@@ -88,8 +88,9 @@ function send(msg) {
 // On its own, for what only matters right now: dropped, not queued, while offline.
 function signal(msg) {
   if (!live) return;
-  if (msg.n) asked ||= Date.now();
+  if (msg.n && answers) asked ||= Date.now();
   ws.send(JSON.stringify(msg));
+  if (msg.n && !answers) receive({ ev: "ack", n: msg.n });
 }
 function receive(msg) {
   if (!live && msg.ev !== "state") return; // the board, when it comes, has this in it
@@ -99,7 +100,8 @@ function receive(msg) {
   if (msg.ev === "state") {
     leavePast();
     const other = msg.you && msg.you !== me; // another player's link was opened here: a handwriting was for the name that chose it
-    queue = queue.filter((m) => m.n > msg.heard && !(other && m.op === "hand"));
+    answers = "heard" in msg; // a server from before edits had numbers never says what it has
+    queue = queue.filter((m) => !(m.n <= msg.heard) && !(other && m.op === "hand"));
     cards.clear();
     strings.clear();
     areas.clear();
@@ -132,7 +134,7 @@ function receive(msg) {
     retry = 500;
     $("offline").hidden = true;
     if (me) ws.send(JSON.stringify({ op: "who", name: me }));
-    queue.forEach((m) => {
+    [...queue].forEach((m) => {
       signal(m);
       if (m.op === "move") noteMoves(m.items);
     });
@@ -158,7 +160,9 @@ function receive(msg) {
     store.set(item.id, item);
     draw(msg.kind, item.id);
   } else if (msg.ev === "move") {
-    place(msg.items.filter(([kind, id]) => !dragging(kind, id)));
+    // Not one you've moved since: your own move can come back late, over a connection that has died.
+    const moving = new Set(queue.flatMap((m) => (m.op === "move" ? m.items.map(([, id]) => id) : [])));
+    place(msg.items.filter(([kind, id]) => !dragging(kind, id) && !moving.has(id)));
   } else if (msg.ev === "del") {
     drop(msg.kind, msg.id);
   } else if (msg.ev === "hand") {
