@@ -2307,6 +2307,8 @@ function showPad() {
     return say(`${who}'s own page. Only ${who} and you can read it, and only ${who} can write on it.`);
   }
   say(padPage === "mine" ? "Only you and your DM can read this page." : "");
+  const key = keyOf(padPage, padOn), at = unsaved.get(key) || { page: padPage, id: padOn, key, n: 0 };
+  joinPad(at, at.update); // first, or nobody reading the page hears that you came
   sheet = Pad.mount(page, {
     name: me || "Someone",
     color: INKS[colorFor(me)],
@@ -2314,10 +2316,8 @@ function showPad() {
     send: (op, update) => (op === "pad-edit" ? sendWords(update) : signal({ op, update })),
     handOf: padPage === "party" ? (name) => playerHands[name] || "" : null, // the party's page is in everyone's own hand
   });
-  const key = keyOf(padPage, padOn);
-  sheet.at = unsaved.get(key) || { page: padPage, id: padOn, key, n: 0 };
-  if (sheet.at.update) sheet.take(sheet.at.update);
-  joinPad(sheet.at, sheet.at.update);
+  sheet.at = at;
+  if (at.update) sheet.take(at.update);
 }
 const NO_LINK = "Your own pad needs your personal link. Ask your DM for it. Nobody but you and your DM can read what you write there.";
 const notKept = (who) => `${who ? `${who}'s` : "Your"} own pad isn't kept day by day. Go back to the live board to read it.`;
