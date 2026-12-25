@@ -24,7 +24,7 @@ const ANSWER = "answered"; // only a question takes this stamp
 const asking = (c) => (c.type === "question" ? c.stamp !== ANSWER : Boolean(c.question));
 const HANDS = { "": "The usual", draft: "Block letters", quick: "Quick", pen: "Felt tip", script: "Script", slant: "Slanted", marker: "Marker", machine: "Machine", book: "Old book" };
 const nameKey = `board-name:${base}`;
-let playerColors = {}, playerHands = {};
+let playerColors = Object.create(null), playerHands = {};
 let me = localStorage.getItem(nameKey) || "";
 let past = null; // while rewinding: the live board, kept up to date out of sight
 let picked = null, group = new Set(), tying = null, openKnot = null, seen = false;
@@ -89,7 +89,7 @@ function receive(msg) {
     pads = msg.pads || {};
     waiting.forEach(applyLocal);
     $("name").textContent = document.title = msg.name;
-    playerColors = msg.colors || {};
+    playerColors = Object.assign(Object.create(null), msg.colors);
     you = msg.you || "";
     players = msg.players || null;
     lists = {};
