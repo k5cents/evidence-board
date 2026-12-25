@@ -1721,8 +1721,8 @@ document.addEventListener("paste", (e) => {
   $("paste-lines").textContent = `${lines.length} cards, one per line`;
   $("paste-lines").hidden = lines.length > MOST;
   $("paste-most").hidden = lines.length <= MOST;
-  $("pasted").onclick = ({ target: { value } }) => {
-    if (!value) return;
+  $("pasted").onclick = ({ target: { tagName, value } }) => {
+    if (tagName !== "BUTTON") return; // the list of kinds has a value too
     $("pasted").close();
     if (value === "one") pasteCards($("paste-type").value, [whole]);
     if (value === "lines") pasteCards($("paste-type").value, lines.map(cardFrom));
