@@ -1437,7 +1437,7 @@ function renameMentions(id, old, title, run) {
 let offered = null;
 function offerMentions(box) {
   const at = getSelection(), node = at.anchorNode;
-  const typed = node?.nodeType === 3 && box.contains(node) && node.data.slice(0, at.anchorOffset).match(/\[\[([^[\]\n]*)$/);
+  const typed = at.isCollapsed && node?.nodeType === 3 && box.contains(node) && node.data.slice(0, at.anchorOffset).match(/\[\[([^[\]\n]*)$/);
   if (!typed) return closeMentions();
   const words = plain(typed[1]), own = ownerOf(box);
   const titles = [...new Set([...cards.values()].filter((c) => c.id !== own && !/[[\]\n]/.test(c.title)).map((c) => c.title.trim()))]
@@ -1473,6 +1473,8 @@ function takeMention(title) {
   at.setBaseAndExtent(node, start, node, here + (node.data.startsWith("]]", here) ? 2 : 0));
   document.execCommand("insertText", false, `${title}]]`); // keeps the browser's own undo
 }
+// The list goes when the caret leaves the "[[", or Enter would write over whatever it moved to.
+document.addEventListener("selectionchange", () => offered && offerMentions(offered.box));
 $("mentions").addEventListener("pointerdown", (e) => {
   e.preventDefault(); // stay in the card
   if (offered && e.target.closest("button")) takeMention(e.target.textContent);
