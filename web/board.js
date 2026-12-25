@@ -592,6 +592,7 @@ function dropArea(id) {
   plots.delete(id);
   areas.delete(id);
   showEmpty();
+  relight();
 }
 const plotOf = ({ x, y, w, h }) => ({ l: x, t: y, r: x + w, b: y + h });
 const holds = (a, id) => {
