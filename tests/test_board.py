@@ -1015,6 +1015,29 @@ class BoardTest(AioHTTPTestCase):
         live = self.app[board.BOARDS][self.url[3:]]
         self.assertEqual(str(live.pad(board.PARTY, A).get("pad", type=Text)), "")
 
+    async def test_words_built_on_refused_ones_cannot_pass_the_limit_behind_them(self):
+        ann, _ = await self.join("Ann")
+        await ann.send_json(new(A))
+        await ann.send_json({"op": "pad", "page": "party", "id": A})
+        await self.until(ann, "pad")
+        doc, updates = Doc(), []
+        pad = doc.get("pad", type=Text)
+        for some in ("a" * 10, "b" * 9000, "c" * 11000):
+            before = doc.get_state()
+            pad += some
+            updates.append(base64.b64encode(doc.get_update(before)).decode())
+        live = self.app[board.BOARDS][self.url[3:]]
+        for update in (updates[1], updates[2], updates[0]):
+            await ann.send_json({"op": "pad-edit", "update": update})
+        await self.until(ann, "pads")
+        self.assertLessEqual(len(str(live.pad(board.PARTY, A).get("pad", type=Text))), board.PAD_LIMIT)
+        whole = base64.b64encode(doc.get_update()).decode()
+        await ann.send_json({"op": "pad-edit", "update": whole})
+        self.assertIn("full", (await self.until(ann, "error"))["text"])
+        del pad[0:1000]
+        await ann.send_json({"op": "pad", "page": "party", "id": A, "update": base64.b64encode(doc.get_update()).decode()})
+        self.assertEqual(words((await self.until(ann, "pad"))["update"]), str(pad))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -147,7 +147,10 @@ function receive(msg) {
     sendUnsaved();
     if (sheet?.at.key === keyOf(padPage, padOn)) joinPad(sheet.at, sheet.whole()); // back online: what you wrote while away goes too
     else if (padOn) showPad();
-    else if (!$("pad").hidden) openPads();
+    else if (!$("pad").hidden) { // not openPads, which would take you out of a card you're in
+      askList(padPage);
+      showContents();
+    }
     if (you) signal({ op: "pad-list" });
   } else if (msg.ev === "put") {
     const store = storeOf(msg.kind);
@@ -179,6 +182,10 @@ function receive(msg) {
   } else if (["pad", "pad-edit", "pad-aware"].includes(msg.ev)) {
     if (!sheet || msg.page !== padPage || msg.id !== padOn) return; // one you've since closed
     msg.ev === "pad-aware" ? sheet.seen(msg.update) : sheet.take(msg.update);
+    if (sheet.at.full) {
+      if (sheet.at.n === Infinity && over() <= 0) joinPad(sheet.at, sheet.whole()); // someone else made room
+      sayPad();
+    }
   } else if (msg.ev === "pads") {
     Object.assign(past ? past.pads : pads, msg.pads);
     notePads(msg.pads);
@@ -200,9 +207,10 @@ function receive(msg) {
     while (queue[0]?.n <= msg.n) queue.shift();
     unsaved.forEach((p, key) => {
       if (p.n > msg.n) return;
-      p.whole = false;
+      p.whole = p.full = false;
       unsaved.delete(key);
     });
+    sayPad();
     if (!queue.length && ![...unsaved.values()].some((p) => p.n < Infinity)) asked = 0;
   } else if (msg.ev === "error") {
     const pad = unsaved.get(keyOf(msg.page, msg.id)) || [...unsaved.values()].find((p) => p.n === msg.n);
@@ -212,6 +220,8 @@ function receive(msg) {
       pad.n = Infinity;
       if (more) sheet?.at === pad ? joinPad(pad, sheet.whole()) : sendUnsaved(pad.id);
     }
+    if (pad && msg.page) pad.full = true;
+    sayPad();
     toast(`That didn't save: ${msg.text}.`);
   }
 }
@@ -2117,6 +2127,7 @@ $("leave").onclick = leavePast;
    needs your personal link, and only your browsers and the DM's ever get it. The DM's link
    adds a tab for each player, whose pages the DM can read but not write on ---- */
 const INKS = { red: "#b3161b", blue: "#1d5fb0", green: "#1f7a3a", yellow: "#b98a0b", purple: "#74389a", white: "#7a7466" };
+const PAD_LIMIT = 20000; // characters on a page, as on the server
 let padOn = null, padPage = "party", sheet = null; // the card whose pad is open, which page, and its editor
 let lists = {};      // "mine" or "player:Name" -> {card id: how it begins} of the pages with words on them, once the server says
 let players = null;  // with the DM's link: the players whose own pads you can read
@@ -2202,12 +2213,14 @@ function openPads(page = padPage) {
   showContents();
   $("pad-sheet").querySelector("button")?.focus();
 }
+let resting = ""; // the entry the keyboard was on, kept while a list is on its way
 function showContents() {
   $("pad").classList.add("contents");
   $("pad-card").textContent = "All the pads";
   $("pad-card").title = "";
   for (const tab of $("pad-tabs").children) tab.setAttribute("aria-selected", tab.dataset.page === padPage);
-  const page = $("pad-sheet");
+  const page = $("pad-sheet"), on = document.activeElement;
+  if (on !== document.body) resting = page.contains(on) ? on.dataset.id || "" : "";
   page.replaceChildren();
   delete page.dataset.hand;
   const say = (words) => { $("pad-said").textContent = words; $("pad-said").hidden = !words; };
@@ -2225,6 +2238,7 @@ function showContents() {
   for (const id of ids) {
     const b = make("button", "", make("li", "", list));
     b.type = "button";
+    b.dataset.id = id;
     b.dataset.color = colorOf(cards.get(id));
     make("b", "", b).textContent = nameOf(cards.get(id));
     const words = padPage === "party" ? pads[id].text.trim().split("\n")[0] : lists[padPage][id];
@@ -2232,6 +2246,8 @@ function showContents() {
     if (padPage === "party" && pads[id].by) b.title = `Last written by ${pads[id].by}`;
     b.onclick = () => turnPad(id);
   }
+  if (resting) [...list.querySelectorAll("button")].find((b) => b.dataset.id === resting)?.focus({ preventScroll: true });
+  resting = "";
 }
 /* Go to a page of the pad, and to its card on the board. */
 function turnPad(id) {
@@ -2298,18 +2314,27 @@ function showPad() {
     peeking = true;
     return say(`${who}'s own page. Only ${who} and you can read it, and only ${who} can write on it.`);
   }
-  say(padPage === "mine" ? "Only you and your DM can read this page." : "");
+  const key = keyOf(padPage, padOn), at = unsaved.get(key) || { page: padPage, id: padOn, key, n: 0 };
+  joinPad(at, at.update); // first, or nobody reading the page hears that you came
   sheet = Pad.mount(page, {
     name: me || "Someone",
     color: INKS[colorFor(me)],
     hint: padPage === "mine" ? "Your own notes…" : "Everything else the party knows about this…",
+    limit: PAD_LIMIT,
     send: (op, update) => (op === "pad-edit" ? sendWords(update) : signal({ op, update })),
     handOf: padPage === "party" ? (name) => playerHands[name] || "" : null, // the party's page is in everyone's own hand
   });
-  const key = keyOf(padPage, padOn);
-  sheet.at = unsaved.get(key) || { page: padPage, id: padOn, key, n: 0 };
-  if (sheet.at.update) sheet.take(sheet.at.update);
-  joinPad(sheet.at, sheet.at.update);
+  sheet.at = at;
+  if (at.update) sheet.take(at.update);
+  sayPad();
+}
+const over = () => sheet.text().length - PAD_LIMIT;
+function sayPad() {
+  if (!sheet) return;
+  const { full } = sheet.at, extra = full ? over() : 0;
+  $("pad-said").textContent = full ? `This pad is full, and your latest words on it aren't saved.${extra > 0 ? ` Take ${extra} characters off and they will be.` : ""}`
+    : padPage === "mine" ? "Only you and your DM can read this page." : "";
+  $("pad-said").hidden = !$("pad-said").textContent;
 }
 const NO_LINK = "Your own pad needs your personal link. Ask your DM for it. Nobody but you and your DM can read what you write there.";
 const notKept = (who) => `${who ? `${who}'s` : "Your"} own pad isn't kept day by day. Go back to the live board to read it.`;
@@ -2329,6 +2354,10 @@ function joinPad(at, update) {
 }
 function sendWords(update) {
   const { at } = sheet;
+  if (at.full && over() > 0) { // it would only be refused again
+    unsaved.set(at.key, Object.assign(at, { n: Infinity, whole: true }));
+    return sayPad();
+  }
   if (!live || at.whole) return joinPad(at, sheet.whole());
   unsaved.set(at.key, at);
   at.n = ++count;
