@@ -20,6 +20,9 @@ Losing someone's writing, or showing private notes to the wrong player, is worth
 ## Working on it
 
 - One feature or fix per pull request.
+- Merging to `main` deploys: the live board installs it within minutes, once nobody has it open. Only merge when asked, and treat the pull request as the last check.
+- `compose.yml` and `deploy/` aren't deployed that way. If a change touches them, say in the pull request that they need copying to the server by hand, and keep the board working with the old copies until then.
+- `deploy/update.sh` tells whether anyone is connected by the board's port, and checks a new version with `/healthz` and `board.py export`. Changing any of those can stop updates.
 - A server change comes with a test in `tests/test_board.py` that fails without it.
 - Before merging something risky, have someone who didn't write it try to break it, a fresh agent for example.
 - A page left open from before an update must still work with the new server, and old board files must still open.
