@@ -5,6 +5,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:  # one at a time, so an older version can't be published over a newer one
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unit:
@@ -36,3 +39,51 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: playwright install --with-deps --only-shell chromium
       - run: python -m unittest tests.test_two_players
+
+  # Built and tried on every pull request, alongside the other tests. Only main's is kept.
+  image:
+    runs-on: ubuntu-24.04-arm  # the live board is on a Raspberry Pi
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/k5cents/evidence-board
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >
+          docker build --pull -t evidence-board:built
+          --label "org.opencontainers.image.source=https://github.com/k5cents/evidence-board"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - run: shellcheck deploy/update.sh
+      - run: python3 -m unittest -v tests.test_update
+        env:
+          BOARD_TEST_UPDATES: "1"
+      - name: Keep it, under its commit
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag evidence-board:built "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:$GITHUB_SHA"
+
+  # Once everything has passed, the live board picks this up.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [unit, browser, image]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/k5cents/evidence-board
+      TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE:$GITHUB_SHA"
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:main"
+          docker push "$IMAGE:main"

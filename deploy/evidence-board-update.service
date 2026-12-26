@@ -1,0 +1,6 @@
+[Unit]
+Description=Update the evidence board to the newest version
+
+[Service]
+Type=oneshot
+ExecStart=%h/services/evidence-board/deploy/update.sh
