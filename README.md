@@ -90,6 +90,26 @@ sudo install -m 644 deploy/evidence-board-firewall.service /etc/systemd/system/
 sudo systemctl enable --now evidence-board-firewall
 ```
 
+### Automatic updates
+
+Every merge to `main` that passes the tests is published as an image for 64-bit ARM, such as a Raspberry Pi. `deploy/update.sh` installs the newest one, and a timer can run it every five minutes. It runs as you, not root, so you need to be in the `docker` group. The timer expects this folder at `~/services/evidence-board`; if yours is elsewhere, change the path in the `.service` file.
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/evidence-board-update.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now evidence-board-update.timer
+sudo loginctl enable-linger "$USER"   # so it runs while you're signed out
+```
+
+An update waits until nobody has the board open, so **a page left open anywhere holds it back**. `deploy/update.sh --now` doesn't wait. Before installing, it checks that the new version can open your boards, and copies `data/` to `~/backups`, keeping the last ten copies. If the new version doesn't start, it puts the old one back and leaves that version alone from then on. `journalctl --user -u evidence-board-update` says what happened.
+
+- **To go back a version** and skip the newest: `docker tag evidence-board:local evidence-board:failed && docker tag evidence-board:previous evidence-board:local && docker compose up -d --no-build`.
+- **To pause updates:** `systemctl --user stop evidence-board-update.timer`. Do this before running a version you built yourself, or the next update replaces it.
+- **Only the board itself is updated.** Changes to `compose.yml` or `deploy/` have to be copied over by hand.
+
+To run it from your own fork, change the image's address in `deploy/update.sh` and `.github/workflows/tests.yml`.
+
 ## Look after it
 
 Run these with `docker compose exec evidence-board` in front. With more than one board, add its key at the end.
@@ -124,7 +144,7 @@ The old links then open nothing. The cards, pads, backups and password stay as t
 .venv/bin/python -m unittest discover tests
 ```
 
-One test puts two players on a board in real browsers, and is skipped unless you add Playwright. GitHub runs all the tests on every pull request.
+One test puts two players on a board in real browsers, and is skipped unless you add Playwright. Another tries the automatic updates with real containers, and only runs when asked, because it takes the live board's name and port. GitHub runs all the tests on every pull request.
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt && .venv/bin/playwright install --only-shell chromium
